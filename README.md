@@ -1,0 +1,66 @@
+# Transferer
+
+A desktop app for sending files between computers on the same network, with no accounts, cloud or cables. One computer shares a folder; the others find it automatically and browse and download from it.
+
+Built with **Go** and **[Wails](https://wails.io)** (a Go backend with a React + Tailwind frontend in a native window).
+
+## Features
+
+- **Automatic discovery**: clients broadcast on the local network and list every Transferer that's sharing, so there's no IP address to type (you can still enter one by hand).
+- **Browse before you download**: navigate the shared folder's subfolders, see sizes, download single files.
+- **Progress and cancel** for downloads; files never overwrite each other (`report.pdf` becomes `report (1).pdf`).
+- **Your folders**: choose which folder to share and where received files go; both are remembered between launches.
+- **Safe paths**: every requested path is resolved inside the shared folder, so a client can't read anything outside it.
+
+## Install
+
+Download the Linux or Windows build from the [releases page](https://github.com/ryurukov2/transferer/releases/latest) (macOS: build from source). On Linux, make it executable first: `chmod +x transferer-linux-amd64`.
+
+Both computers need to be on the same network, and the firewall must allow **UDP 9999** (discovery) and **TCP 8888** (transfers) on the sharing computer.
+
+## Usage
+
+1. On the computer with the files: **Share files**, pick the folder and start sharing.
+2. On the other computer: **Receive files**. Servers on the network show up within a couple of seconds; pick one.
+3. Browse and download. Received files go to the save folder (changeable in the app).
+
+## Build from source
+
+Requires Go 1.26+, Node.js and the [Wails CLI](https://wails.io/docs/gettingstarted/installation) (`go install github.com/wailsapp/wails/v2/cmd/wails@latest`). On Linux also the WebKitGTK 4.1 and GTK 3 development packages (`wails doctor` lists what's missing).
+
+```bash
+git clone https://github.com/ryurukov2/transferer
+cd transferer
+wails dev        # run with hot reload
+wails build      # binary in build/bin/
+go test ./...    # protocol and path tests
+```
+
+## How it works
+
+```
+ client                                   server (sharing a folder)
+   │  UDP broadcast "DISCOVER_FILE_SERVER"  ──▶  :9999
+   │  ◀── "FILE_SERVER_RESPONSE::8888"
+   │
+   │  TCP :8888, one request per line
+   │  GETDIR            ──▶  DIR:<shared folder>
+   │  GETFILES:<path>   ──▶  FILES:<json list>
+   │  REQUEST:<path>    ──▶  SIZE:<bytes> + raw file bytes
+```
+
+Any request can be answered with `ERROR:<message>`. The protocol is plain text over a single TCP connection, small enough to implement from another language (an Android client is planned).
+
+| File | What it does |
+| --- | --- |
+| `server.go` | UDP discovery replies, TCP request handling, streaming files |
+| `client.go` | discovery broadcast per network interface, requests, downloads with progress |
+| `common.go` | shared constants, directory listing, path checks, unique file names |
+| `config.go` | remembered folders (JSON in the user config dir) |
+| `app.go` | methods exposed to the frontend through Wails bindings |
+| `frontend/` | React UI: home, sharing view, file browser |
+
+## Limitations
+
+- Local network only, and traffic isn't encrypted: use it on networks you trust.
+- Downloads one file at a time; folders aren't transferred as a whole yet.
