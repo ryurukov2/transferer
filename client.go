@@ -253,10 +253,19 @@ func discoverOn(n *net.IPNet, timeout time.Duration) []string {
 		if err != nil {
 			return servers // deadline reached
 		}
-		if port, ok := strings.CutPrefix(string(buf[:size]), discoveryReply); ok {
-			servers = append(servers, addr.IP.String()+port)
+		if server, ok := parseDiscoveryReply(addr.IP, string(buf[:size])); ok {
+			servers = append(servers, server)
 		}
 	}
+}
+
+// parseDiscoveryReply turns a reply from ip, such as "FILE_SERVER_RESPONSE::8888", into "ip:port".
+func parseDiscoveryReply(ip net.IP, msg string) (string, bool) {
+	port, ok := strings.CutPrefix(msg, discoveryReply)
+	if !ok {
+		return "", false
+	}
+	return ip.String() + port, true
 }
 
 // localNetworks returns the IPv4 networks of all interfaces that are up and not loopback.
