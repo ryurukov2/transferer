@@ -168,10 +168,16 @@ func TestDiscoveryReply(t *testing.T) {
 func TestParseDiscoveryReply(t *testing.T) {
 	ip := net.IPv4(192, 168, 1, 2)
 	cases := map[string]string{
-		discoveryReply + ":8888": "192.168.1.2:8888",
-		discoveryReply + ":1234": "192.168.1.2:1234",
-		"HELLO:8888":             "",
-		"":                       "",
+		discoveryReply + ":8888":  "192.168.1.2:8888",
+		discoveryReply + ":1234":  "192.168.1.2:1234",
+		discoveryReply + "8888":   "",
+		discoveryReply + ":":      "",
+		discoveryReply + ":abc":   "",
+		discoveryReply + ":0":     "",
+		discoveryReply + ":99999": "",
+		discoveryReply + ":+80":   "",
+		"HELLO:8888":              "",
+		"":                        "",
 	}
 	for msg, want := range cases {
 		got, ok := parseDiscoveryReply(ip, msg)
