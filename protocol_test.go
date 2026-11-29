@@ -72,7 +72,7 @@ func TestTraversalVariants(t *testing.T) {
 	conn, r := rawConn(t, shared)
 	bad := []string{
 		"..", "../secret.txt", "sub/../../secret.txt", "/etc/passwd", filepath.Join(parent, "secret.txt"),
-		`..\secret.txt`, `sub\..\..\secret.txt`,
+		`..\secret.txt`, `sub\..\..\secret.txt`, "link.txt", "linkdir", "linkdir/x",
 	}
 	for _, p := range bad {
 		if got := roundTrip(t, conn, r, "REQUEST:"+p+"\r\n"); !strings.HasPrefix(got, "ERROR:") {

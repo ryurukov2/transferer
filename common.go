@@ -54,7 +54,8 @@ func listDir(dir string) ([]fileData, error) {
 var errOutsideRoot = errors.New("path is outside the shared folder")
 
 // resolveInside joins a slash-separated relative path (as sent over the wire) onto root,
-// rejecting anything that could escape it, such as "../secret" or "/etc/passwd".
+// rejecting anything that could escape it, such as "../secret", "/etc/passwd" or a
+// symlink pointing outside root.
 // An empty path refers to root itself.
 func resolveInside(root, rel string) (string, error) {
 	if rel == "" {
@@ -64,7 +65,18 @@ func resolveInside(root, rel string) (string, error) {
 	if !filepath.IsLocal(local) {
 		return "", errOutsideRoot
 	}
-	return filepath.Join(root, local), nil
+	path := filepath.Join(root, local)
+	// Symlinks inside the shared folder must not lead out of it.
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		realRoot, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", err
+		}
+		if rel, err := filepath.Rel(realRoot, real); err != nil || !filepath.IsLocal(rel) && rel != "." {
+			return "", errOutsideRoot
+		}
+	}
+	return path, nil
 }
 
 // uniquePath returns a path in dir for name that doesn't exist yet,
