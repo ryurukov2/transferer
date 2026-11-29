@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bufio"
@@ -9,14 +9,14 @@ import (
 	"testing"
 )
 
-// newTestPair connects a fileClient to a fileServer serving dir over an in-memory pipe.
-func newTestPair(t *testing.T, dir string) *fileClient {
+// newTestPair connects a Client to a Server serving dir over an in-memory pipe.
+func newTestPair(t *testing.T, dir string) *Client {
 	t.Helper()
 	serverConn, clientConn := net.Pipe()
-	srv := &fileServer{dir: func() string { return dir }}
+	srv := NewServer(staticDir(dir))
 	go srv.handleConn(serverConn)
-	c := &fileClient{conn: clientConn, reader: bufio.NewReader(clientConn)}
-	t.Cleanup(c.close)
+	c := &Client{conn: clientConn, reader: bufio.NewReader(clientConn)}
+	t.Cleanup(c.Close)
 	return c
 }
 
@@ -28,21 +28,21 @@ func TestProtocolRoundTrip(t *testing.T) {
 
 	c := newTestPair(t, shared)
 
-	dir, err := c.remoteDir()
+	dir, err := c.RemoteDir()
 	if err != nil || dir != shared {
 		t.Fatalf("remoteDir = %q, %v", dir, err)
 	}
 
-	files, err := c.listFiles("")
+	files, err := c.ListFiles("")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []fileData{{Name: "sub", IsFolder: true}, {Name: "a.txt", Size: 5}}
+	want := []FileData{{Name: "sub", IsFolder: true}, {Name: "a.txt", Size: 5}}
 	if len(files) != 2 || files[0] != want[0] || files[1] != want[1] {
 		t.Fatalf("listFiles = %+v", files)
 	}
 
-	path, err := c.download("a.txt", save, func(int64, int64) {})
+	path, err := c.Download("a.txt", save, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,13 +54,13 @@ func TestProtocolRoundTrip(t *testing.T) {
 	}
 
 	// Errors must not desync the connection: later requests still work.
-	if _, err := c.download("sub", save, func(int64, int64) {}); err == nil {
+	if _, err := c.Download("sub", save, nil); err == nil {
 		t.Error("downloading a folder should fail")
 	}
-	if _, err := c.download("../etc/passwd", save, func(int64, int64) {}); err == nil {
+	if _, err := c.Download("../etc/passwd", save, nil); err == nil {
 		t.Error("path traversal should be rejected")
 	}
-	if _, err := c.remoteDir(); err != nil {
+	if _, err := c.RemoteDir(); err != nil {
 		t.Errorf("connection unusable after errors: %v", err)
 	}
 }
@@ -72,15 +72,15 @@ func TestSubfolders(t *testing.T) {
 
 	c := newTestPair(t, shared)
 
-	files, err := c.listFiles("sub")
+	files, err := c.ListFiles("sub")
 	if err != nil || len(files) != 1 || files[0].Name != "deeper" {
 		t.Fatalf("listFiles(sub) = %+v, %v", files, err)
 	}
-	if _, err := c.listFiles("../"); err == nil {
+	if _, err := c.ListFiles("../"); err == nil {
 		t.Error("listing outside the shared folder should fail")
 	}
 
-	path, err := c.download("sub/deeper/n.txt", save, func(int64, int64) {})
+	path, err := c.Download("sub/deeper/n.txt", save, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,13 +94,13 @@ func TestCancelDownload(t *testing.T) {
 	os.WriteFile(filepath.Join(shared, "big.bin"), make([]byte, 4<<20), 0o644)
 
 	c := newTestPair(t, shared)
-	_, err := c.download("big.bin", save, func(done, total int64) {
+	_, err := c.Download("big.bin", save, ProgressFunc(func(done, total int64) {
 		if done < total {
-			c.cancelDownload()
+			c.CancelDownload()
 		}
-	})
-	if !errors.Is(err, errDownloadCancelled) {
-		t.Fatalf("err = %v, want errDownloadCancelled", err)
+	}))
+	if !errors.Is(err, ErrDownloadCancelled) {
+		t.Fatalf("err = %v, want ErrDownloadCancelled", err)
 	}
 	if entries, _ := os.ReadDir(save); len(entries) != 0 {
 		t.Errorf("partial file left behind: %v", entries)
@@ -115,3 +115,8 @@ func TestServerRejectsTraversal(t *testing.T) {
 		t.Error("server accepted a path outside the shared folder")
 	}
 }
+
+// staticDir is a DirProvider that always shares the same folder.
+type staticDir string
+
+func (d staticDir) SharedDir() string { return string(d) }

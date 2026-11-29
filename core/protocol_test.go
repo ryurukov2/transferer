@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bufio"
@@ -11,12 +11,12 @@ import (
 	"time"
 )
 
-// rawConn starts a fileServer on dir and returns the client end of the connection,
+// rawConn starts a Server on dir and returns the client end of the connection,
 // for sending hand-written requests.
 func rawConn(t *testing.T, dir string) (net.Conn, *bufio.Reader) {
 	t.Helper()
 	serverConn, clientConn := net.Pipe()
-	srv := &fileServer{dir: func() string { return dir }}
+	srv := NewServer(staticDir(dir))
 	go srv.handleConn(serverConn)
 	t.Cleanup(func() { clientConn.Close() })
 	clientConn.SetDeadline(time.Now().Add(5 * time.Second))
@@ -90,7 +90,7 @@ func TestTraversalVariants(t *testing.T) {
 }
 
 // fakeServer answers the first request on a pipe with reply, then closes.
-func fakeServer(t *testing.T, reply string) *fileClient {
+func fakeServer(t *testing.T, reply string) *Client {
 	t.Helper()
 	serverConn, clientConn := net.Pipe()
 	go func() {
@@ -98,26 +98,26 @@ func fakeServer(t *testing.T, reply string) *fileClient {
 		bufio.NewReader(serverConn).ReadString('\n')
 		io.WriteString(serverConn, reply)
 	}()
-	c := &fileClient{conn: clientConn, reader: bufio.NewReader(clientConn)}
-	t.Cleanup(c.close)
+	c := &Client{conn: clientConn, reader: bufio.NewReader(clientConn)}
+	t.Cleanup(c.Close)
 	return c
 }
 
 func TestClientErrorResponse(t *testing.T) {
 	c := fakeServer(t, "ERROR:boom\n")
-	if _, err := c.listFiles(""); err == nil || err.Error() != "boom" {
+	if _, err := c.ListFiles(""); err == nil || err.Error() != "boom" {
 		t.Errorf("err = %v, want boom", err)
 	}
 	c = fakeServer(t, "WHAT\n")
-	if _, err := c.remoteDir(); err == nil {
+	if _, err := c.RemoteDir(); err == nil {
 		t.Error("unexpected reply accepted")
 	}
 	c = fakeServer(t, "FILES:not json\n")
-	if _, err := c.listFiles(""); err == nil {
+	if _, err := c.ListFiles(""); err == nil {
 		t.Error("invalid json accepted")
 	}
 	c = fakeServer(t, "SIZE:abc\n")
-	if _, err := c.download("a.txt", t.TempDir(), func(int64, int64) {}); err == nil {
+	if _, err := c.Download("a.txt", t.TempDir(), nil); err == nil {
 		t.Error("invalid size accepted")
 	}
 }
@@ -125,15 +125,15 @@ func TestClientErrorResponse(t *testing.T) {
 func TestServerClosesMidFile(t *testing.T) {
 	save := t.TempDir()
 	c := fakeServer(t, "SIZE:100\n0123456789")
-	_, err := c.download("a.txt", save, func(int64, int64) {})
+	_, err := c.Download("a.txt", save, nil)
 	if err == nil || !strings.Contains(err.Error(), "interrupted") {
 		t.Fatalf("err = %v, want an interrupted transfer", err)
 	}
 	if entries, _ := os.ReadDir(save); len(entries) != 0 {
 		t.Errorf("partial file left behind: %v", entries)
 	}
-	if _, err := c.remoteDir(); err != errNotConnected {
-		t.Errorf("after a broken transfer err = %v, want errNotConnected", err)
+	if _, err := c.RemoteDir(); err != ErrNotConnected {
+		t.Errorf("after a broken transfer err = %v, want ErrNotConnected", err)
 	}
 }
 
@@ -142,7 +142,7 @@ func TestDiscoveryReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &fileServer{}
+	srv := NewServer(staticDir(""))
 	go srv.serveDiscovery(conn)
 	defer conn.Close()
 

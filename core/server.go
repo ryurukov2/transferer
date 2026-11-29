@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bufio"
@@ -12,55 +12,78 @@ import (
 	"sync"
 )
 
-// fileServer answers discovery broadcasts over UDP and serves the shared folder over TCP.
+// Server answers discovery broadcasts over UDP and serves the shared folder over TCP.
 //
 // TCP protocol (one request per line, terminated by "\r\n"). Paths are slash-separated
 // and relative to the shared folder; an empty path means the shared folder itself.
 //
 //	GETDIR            -> "DIR:<absolute shared folder>\n"
-//	GETFILES:<path>   -> "FILES:<json []fileData>\n"
+//	GETFILES:<path>   -> "FILES:<json []FileData>\n"
 //	REQUEST:<path>    -> "SIZE:<bytes>\n" followed by the raw file contents
 //
 // Any request may instead be answered with "ERROR:<message>\n". Lines longer than
 // maxRequestLine are answered with an error and the connection is closed.
+type Server struct {
+	dirs DirProvider
+
+	mu       sync.Mutex
+	activity ActivityHandler
+	udp      *net.UDPConn
+	tcp      net.Listener
+}
+
 // maxRequestLine caps a request line so a client can't make the server buffer without limit.
 const maxRequestLine = 64 << 10
 
-type fileServer struct {
-	dir func() string
-	// onActivity, if set, is called when a client connects, disconnects or downloads a file.
-	onActivity func(serverActivity)
-
-	mu  sync.Mutex
-	udp *net.UDPConn
-	tcp net.Listener
+// DirProvider supplies the folder to share; it is asked on every request so changes apply at once.
+type DirProvider interface {
+	SharedDir() string
 }
 
-func (s *fileServer) start() error {
+// ActivityHandler is told when a client connects, disconnects or downloads a file.
+type ActivityHandler interface {
+	OnActivity(a *Activity)
+}
+
+// NewServer returns a stopped server sharing dirs.SharedDir().
+func NewServer(dirs DirProvider) *Server {
+	return &Server{dirs: dirs}
+}
+
+// SetActivityHandler sets (or, with nil, clears) the handler for client activity.
+func (s *Server) SetActivityHandler(h ActivityHandler) {
+	s.mu.Lock()
+	s.activity = h
+	s.mu.Unlock()
+}
+
+// Start listens on TCPPort and answers discovery on UDPPort. Starting a running server does nothing.
+func (s *Server) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.tcp != nil {
 		return nil
 	}
 
-	tcp, err := net.Listen("tcp", fmt.Sprintf(":%d", tcpPort))
+	tcp, err := net.Listen("tcp", fmt.Sprintf(":%d", TCPPort))
 	if err != nil {
-		return fmt.Errorf("port %d is unavailable (is another server running?): %w", tcpPort, err)
+		return fmt.Errorf("port %d is unavailable (is another server running?): %w", TCPPort, err)
 	}
-	udp, err := net.ListenUDP("udp4", &net.UDPAddr{Port: udpPort})
+	udp, err := net.ListenUDP("udp4", &net.UDPAddr{Port: UDPPort})
 	if err != nil {
 		tcp.Close()
-		return fmt.Errorf("discovery port %d is unavailable: %w", udpPort, err)
+		return fmt.Errorf("discovery port %d is unavailable: %w", UDPPort, err)
 	}
 
 	s.tcp, s.udp = tcp, udp
 	go s.serveDiscovery(udp)
 	go s.serveTCP(tcp)
-	log.Printf("server listening on tcp :%d, udp :%d", tcpPort, udpPort)
+	log.Printf("server listening on tcp :%d, udp :%d", TCPPort, UDPPort)
 	return nil
 }
 
-func (s *fileServer) stop() {
+// Stop closes both listeners; open connections finish their current request.
+func (s *Server) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.tcp != nil {
@@ -73,7 +96,7 @@ func (s *fileServer) stop() {
 	}
 }
 
-func (s *fileServer) serveDiscovery(conn *net.UDPConn) {
+func (s *Server) serveDiscovery(conn *net.UDPConn) {
 	buf := make([]byte, 1024)
 	for {
 		n, addr, err := conn.ReadFromUDP(buf)
@@ -81,13 +104,13 @@ func (s *fileServer) serveDiscovery(conn *net.UDPConn) {
 			return // connection closed by stop()
 		}
 		if string(buf[:n]) == discoveryMessage {
-			reply := fmt.Sprintf("%s:%d", discoveryReply, tcpPort)
+			reply := fmt.Sprintf("%s:%d", discoveryReply, TCPPort)
 			conn.WriteToUDP([]byte(reply), addr)
 		}
 	}
 }
 
-func (s *fileServer) serveTCP(listener net.Listener) {
+func (s *Server) serveTCP(listener net.Listener) {
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -97,24 +120,27 @@ func (s *fileServer) serveTCP(listener net.Listener) {
 	}
 }
 
-// serverActivity describes something a client did, for display in the UI.
-type serverActivity struct {
+// Activity describes something a client did, for display in the UI.
+type Activity struct {
 	Kind   string `json:"kind"` // "connected", "disconnected" or "download"
 	Client string `json:"client"`
 	Path   string `json:"path,omitempty"`
 	Size   int64  `json:"size,omitempty"`
 }
 
-func (s *fileServer) report(a serverActivity) {
-	if s.onActivity != nil {
-		s.onActivity(a)
+func (s *Server) report(a Activity) {
+	s.mu.Lock()
+	h := s.activity
+	s.mu.Unlock()
+	if h != nil {
+		h.OnActivity(&a)
 	}
 }
 
-func (s *fileServer) handleConn(conn net.Conn) {
+func (s *Server) handleConn(conn net.Conn) {
 	client, _, _ := net.SplitHostPort(conn.RemoteAddr().String())
-	s.report(serverActivity{Kind: "connected", Client: client})
-	defer s.report(serverActivity{Kind: "disconnected", Client: client})
+	s.report(Activity{Kind: "connected", Client: client})
+	defer s.report(Activity{Kind: "disconnected", Client: client})
 	defer conn.Close()
 
 	reader := bufio.NewReaderSize(conn, maxRequestLine)
@@ -133,12 +159,12 @@ func (s *fileServer) handleConn(conn net.Conn) {
 		cmd, arg, _ := strings.Cut(msg, ":")
 		switch cmd {
 		case "GETDIR":
-			fmt.Fprintf(conn, "DIR:%s\n", s.dir())
+			fmt.Fprintf(conn, "DIR:%s\n", s.dirs.SharedDir())
 		case "GETFILES":
 			s.sendFileList(conn, arg)
 		case "REQUEST":
 			if size, ok := s.sendFile(conn, arg); ok {
-				s.report(serverActivity{Kind: "download", Client: client, Path: arg, Size: size})
+				s.report(Activity{Kind: "download", Client: client, Path: arg, Size: size})
 			}
 		default:
 			sendError(conn, "unknown request")
@@ -146,13 +172,13 @@ func (s *fileServer) handleConn(conn net.Conn) {
 	}
 }
 
-func (s *fileServer) sendFileList(conn net.Conn, rel string) {
-	dir, err := resolveInside(s.dir(), rel)
+func (s *Server) sendFileList(conn net.Conn, rel string) {
+	dir, err := ResolveInside(s.dirs.SharedDir(), rel)
 	if err != nil {
 		sendError(conn, err.Error())
 		return
 	}
-	files, err := listDir(dir)
+	files, err := ListDir(dir)
 	if err != nil {
 		sendError(conn, "cannot read folder")
 		return
@@ -166,8 +192,8 @@ func (s *fileServer) sendFileList(conn net.Conn, rel string) {
 }
 
 // sendFile streams the file at rel and reports whether the whole file was sent.
-func (s *fileServer) sendFile(conn net.Conn, rel string) (int64, bool) {
-	path, err := resolveInside(s.dir(), rel)
+func (s *Server) sendFile(conn net.Conn, rel string) (int64, bool) {
+	path, err := ResolveInside(s.dirs.SharedDir(), rel)
 	if err != nil || rel == "" {
 		sendError(conn, "invalid file path")
 		return 0, false

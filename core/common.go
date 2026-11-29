@@ -1,4 +1,7 @@
-package main
+// Package core is the Wails-free heart of Transferer: LAN discovery, the TCP file
+// protocol (server and client), path checks and remembered settings. The desktop app
+// wraps it, and it is kept simple enough to bind with gomobile later.
+package core
 
 import (
 	"errors"
@@ -12,31 +15,31 @@ import (
 )
 
 const (
-	udpPort          = 9999
-	tcpPort          = 8888
+	UDPPort          = 9999
+	TCPPort          = 8888
 	discoveryMessage = "DISCOVER_FILE_SERVER"
 	discoveryReply   = "FILE_SERVER_RESPONSE:"
 	messageDelim     = "\r\n"
 )
 
-type fileData struct {
+type FileData struct {
 	Name     string `json:"name"`
 	IsFolder bool   `json:"isFolder"`
 	Size     int64  `json:"size"`
 }
 
-// listDir returns the visible entries of dir, folders first, then alphabetically.
-func listDir(dir string) ([]fileData, error) {
+// ListDir returns the visible entries of dir, folders first, then alphabetically.
+func ListDir(dir string) ([]FileData, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	files := make([]fileData, 0, len(entries))
+	files := make([]FileData, 0, len(entries))
 	for _, e := range entries {
 		if strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
-		fd := fileData{Name: e.Name(), IsFolder: e.IsDir()}
+		fd := FileData{Name: e.Name(), IsFolder: e.IsDir()}
 		if info, err := e.Info(); err == nil && !e.IsDir() {
 			fd.Size = info.Size()
 		}
@@ -51,19 +54,19 @@ func listDir(dir string) ([]fileData, error) {
 	return files, nil
 }
 
-var errOutsideRoot = errors.New("path is outside the shared folder")
+var ErrOutsideRoot = errors.New("path is outside the shared folder")
 
-// resolveInside joins a slash-separated relative path (as sent over the wire) onto root,
+// ResolveInside joins a slash-separated relative path (as sent over the wire) onto root,
 // rejecting anything that could escape it, such as "../secret", "/etc/passwd" or a
 // symlink pointing outside root.
 // An empty path refers to root itself.
-func resolveInside(root, rel string) (string, error) {
+func ResolveInside(root, rel string) (string, error) {
 	if rel == "" {
 		return root, nil
 	}
 	local := filepath.FromSlash(rel)
 	if !filepath.IsLocal(local) {
-		return "", errOutsideRoot
+		return "", ErrOutsideRoot
 	}
 	path := filepath.Join(root, local)
 	// Symlinks inside the shared folder must not lead out of it.
@@ -73,15 +76,15 @@ func resolveInside(root, rel string) (string, error) {
 			return "", err
 		}
 		if rel, err := filepath.Rel(realRoot, real); err != nil || !filepath.IsLocal(rel) && rel != "." {
-			return "", errOutsideRoot
+			return "", ErrOutsideRoot
 		}
 	}
 	return path, nil
 }
 
-// uniquePath returns a path in dir for name that doesn't exist yet,
+// UniquePath returns a path in dir for name that doesn't exist yet,
 // turning "report.pdf" into "report (1).pdf", "report (2).pdf", ...
-func uniquePath(dir, name string) string {
+func UniquePath(dir, name string) string {
 	path := filepath.Join(dir, name)
 	ext := filepath.Ext(name)
 	base := strings.TrimSuffix(name, ext)

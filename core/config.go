@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"encoding/json"
@@ -8,71 +8,76 @@ import (
 	"sync"
 )
 
-// config holds user settings that persist between launches.
-type config struct {
+// Config holds user settings that persist between launches.
+type Config struct {
 	mu   sync.RWMutex
 	path string
+	data configData
+}
 
+type configData struct {
 	SharedDir string `json:"sharedDir"`
 	SaveDir   string `json:"saveDir"`
 }
 
-func loadConfig() *config {
-	c := &config{}
+// LoadConfig reads the config from the user config dir, defaulting both folders
+// to the home folder (or ~/Downloads for saving, if it exists).
+func LoadConfig() *Config {
+	c := &Config{}
 	if dir, err := os.UserConfigDir(); err == nil {
 		c.path = filepath.Join(dir, "transferer", "config.json")
 		if data, err := os.ReadFile(c.path); err == nil {
-			if err := json.Unmarshal(data, c); err != nil {
+			if err := json.Unmarshal(data, &c.data); err != nil {
 				log.Printf("ignoring invalid config %s: %v", c.path, err)
 			}
 		}
 	}
 
 	home, _ := os.UserHomeDir()
-	if c.SharedDir == "" {
-		c.SharedDir = home
+	if c.data.SharedDir == "" {
+		c.data.SharedDir = home
 	}
-	if c.SaveDir == "" {
-		c.SaveDir = home
+	if c.data.SaveDir == "" {
+		c.data.SaveDir = home
 		if downloads := filepath.Join(home, "Downloads"); isDir(downloads) {
-			c.SaveDir = downloads
+			c.data.SaveDir = downloads
 		}
 	}
 	return c
 }
 
-func (c *config) sharedDir() string {
+func (c *Config) SharedDir() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.SharedDir
+	return c.data.SharedDir
 }
 
-func (c *config) saveDir() string {
+func (c *Config) SaveDir() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.SaveDir
+	return c.data.SaveDir
 }
 
-func (c *config) setSharedDir(dir string) error {
+func (c *Config) SetSharedDir(dir string) error {
 	c.mu.Lock()
-	c.SharedDir = dir
+	c.data.SharedDir = dir
 	c.mu.Unlock()
 	return c.save()
 }
 
-func (c *config) setSaveDir(dir string) error {
+func (c *Config) SetSaveDir(dir string) error {
 	c.mu.Lock()
-	c.SaveDir = dir
+	c.data.SaveDir = dir
 	c.mu.Unlock()
 	return c.save()
 }
 
-func (c *config) save() error {
+func (c *Config) save() error {
 	if c.path == "" {
 		return nil
 	}
 	c.mu.RLock()
-	data, err := json.MarshalIndent(c, "", "  ")
+	data, err := json.MarshalIndent(c.data, "", "  ")
 	c.mu.RUnlock()
 	if err != nil {
 		return err

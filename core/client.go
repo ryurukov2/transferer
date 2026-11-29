@@ -1,4 +1,4 @@
-package main
+package core
 
 import (
 	"bufio"
@@ -20,14 +20,17 @@ import (
 const requestTimeout = 10 * time.Second
 
 var (
-	errNotConnected      = errors.New("not connected to a server")
-	errDownloadCancelled = errors.New("download cancelled")
+	ErrNotConnected      = errors.New("not connected to a server")
+	ErrDownloadCancelled = errors.New("download cancelled")
 )
 
-// fileClient holds a single TCP connection to a fileServer.
+// NewClient returns a client that is not connected yet.
+func NewClient() *Client { return &Client{} }
+
+// Client holds a single TCP connection to a Server.
 // All requests are serialised by mu, and a single buffered reader is kept for the
 // lifetime of the connection so no response bytes are lost between requests.
-type fileClient struct {
+type Client struct {
 	mu     sync.Mutex
 	conn   net.Conn
 	reader *bufio.Reader
@@ -38,7 +41,7 @@ type fileClient struct {
 	cancelled   bool
 }
 
-func (c *fileClient) connect(addr string) error {
+func (c *Client) Connect(addr string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closeLocked()
@@ -50,13 +53,13 @@ func (c *fileClient) connect(addr string) error {
 	return nil
 }
 
-func (c *fileClient) close() {
+func (c *Client) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.closeLocked()
 }
 
-func (c *fileClient) closeLocked() {
+func (c *Client) closeLocked() {
 	if c.conn != nil {
 		c.conn.Close()
 		c.conn, c.reader = nil, nil
@@ -64,9 +67,9 @@ func (c *fileClient) closeLocked() {
 }
 
 // request sends cmd and returns the reply line with wantPrefix removed. Callers must hold mu.
-func (c *fileClient) request(cmd, wantPrefix string) (string, error) {
+func (c *Client) request(cmd, wantPrefix string) (string, error) {
 	if c.conn == nil {
-		return "", errNotConnected
+		return "", ErrNotConnected
 	}
 	c.conn.SetDeadline(time.Now().Add(requestTimeout))
 	defer c.conn.SetDeadline(time.Time{})
@@ -92,21 +95,21 @@ func (c *fileClient) request(cmd, wantPrefix string) (string, error) {
 	return payload, nil
 }
 
-func (c *fileClient) remoteDir() (string, error) {
+func (c *Client) RemoteDir() (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.request("GETDIR", "DIR:")
 }
 
 // listFiles lists the folder at rel (slash-separated, relative to the shared folder).
-func (c *fileClient) listFiles(rel string) ([]fileData, error) {
+func (c *Client) ListFiles(rel string) ([]FileData, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	payload, err := c.request("GETFILES:"+rel, "FILES:")
 	if err != nil {
 		return nil, err
 	}
-	var files []fileData
+	var files []FileData
 	if err := json.Unmarshal([]byte(payload), &files); err != nil {
 		return nil, fmt.Errorf("invalid file list from server: %w", err)
 	}
@@ -114,8 +117,8 @@ func (c *fileClient) listFiles(rel string) ([]fileData, error) {
 }
 
 // download fetches the remote file at rel into saveDir and returns the local path.
-// progress is called periodically with the number of bytes received so far.
-func (c *fileClient) download(rel, saveDir string, progress func(done, total int64)) (string, error) {
+// progress (which may be nil) is told periodically with the number of bytes received so far.
+func (c *Client) Download(rel, saveDir string, progress ProgressHandler) (string, error) {
 	if rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) {
 		return "", fmt.Errorf("invalid file path %q", rel)
 	}
@@ -141,7 +144,7 @@ func (c *fileClient) download(rel, saveDir string, progress func(done, total int
 		return "", fmt.Errorf("invalid file size from server: %q", sizeStr)
 	}
 
-	dest := uniquePath(saveDir, path.Base(rel))
+	dest := UniquePath(saveDir, path.Base(rel))
 	file, err := os.Create(dest)
 	if err != nil {
 		// The server is already streaming; drop the connection so it doesn't desync.
@@ -150,23 +153,26 @@ func (c *fileClient) download(rel, saveDir string, progress func(done, total int
 	}
 	defer file.Close()
 
+	if progress == nil {
+		progress = ProgressFunc(func(int64, int64) {})
+	}
 	pw := &progressWriter{w: file, total: size, report: progress}
 	if _, err := io.CopyN(pw, c.reader, size); err != nil {
 		file.Close()
 		os.Remove(dest)
 		c.closeLocked()
 		if c.wasCancelled() {
-			return "", errDownloadCancelled
+			return "", ErrDownloadCancelled
 		}
 		return "", fmt.Errorf("transfer interrupted: %w", err)
 	}
-	progress(size, size)
+	progress.OnProgress(size, size)
 	return dest, nil
 }
 
 // cancelDownload aborts an in-progress download by closing its connection.
 // It deliberately doesn't take mu, which the download is holding.
-func (c *fileClient) cancelDownload() {
+func (c *Client) CancelDownload() {
 	c.cancelMu.Lock()
 	defer c.cancelMu.Unlock()
 	if c.downloading != nil {
@@ -175,18 +181,28 @@ func (c *fileClient) cancelDownload() {
 	}
 }
 
-func (c *fileClient) wasCancelled() bool {
+func (c *Client) wasCancelled() bool {
 	c.cancelMu.Lock()
 	defer c.cancelMu.Unlock()
 	return c.cancelled
 }
+
+// ProgressHandler receives download progress in bytes.
+type ProgressHandler interface {
+	OnProgress(done, total int64)
+}
+
+// ProgressFunc adapts a plain function to ProgressHandler.
+type ProgressFunc func(done, total int64)
+
+func (f ProgressFunc) OnProgress(done, total int64) { f(done, total) }
 
 // progressWriter forwards writes and reports progress at most every 100ms.
 type progressWriter struct {
 	w           io.Writer
 	done, total int64
 	last        time.Time
-	report      func(done, total int64)
+	report      ProgressHandler
 }
 
 func (p *progressWriter) Write(b []byte) (int, error) {
@@ -194,14 +210,14 @@ func (p *progressWriter) Write(b []byte) (int, error) {
 	p.done += int64(n)
 	if now := time.Now(); now.Sub(p.last) > 100*time.Millisecond {
 		p.last = now
-		p.report(p.done, p.total)
+		p.report.OnProgress(p.done, p.total)
 	}
 	return n, err
 }
 
-// discoverServers broadcasts on every active IPv4 network in parallel and
+// DiscoverServers broadcasts on every active IPv4 network in parallel and
 // returns the sorted, de-duplicated "ip:port" addresses of servers that replied.
-func discoverServers(timeout time.Duration) ([]string, error) {
+func DiscoverServers(timeout time.Duration) ([]string, error) {
 	networks, err := localNetworks()
 	if err != nil {
 		return nil, err
@@ -241,7 +257,7 @@ func discoverOn(n *net.IPNet, timeout time.Duration) []string {
 	}
 	defer conn.Close()
 
-	if _, err := conn.WriteToUDP([]byte(discoveryMessage), &net.UDPAddr{IP: broadcastAddr(n), Port: udpPort}); err != nil {
+	if _, err := conn.WriteToUDP([]byte(discoveryMessage), &net.UDPAddr{IP: broadcastAddr(n), Port: UDPPort}); err != nil {
 		return nil
 	}
 
@@ -269,6 +285,19 @@ func parseDiscoveryReply(ip net.IP, msg string) (string, bool) {
 		return "", false
 	}
 	return net.JoinHostPort(ip.String(), port), true
+}
+
+// LocalAddresses returns the "ip:port" addresses other machines can use to reach a server here.
+func LocalAddresses() []string {
+	networks, err := localNetworks()
+	if err != nil {
+		return nil
+	}
+	addrs := make([]string, len(networks))
+	for i, n := range networks {
+		addrs[i] = net.JoinHostPort(n.IP.String(), strconv.Itoa(TCPPort))
+	}
+	return addrs
 }
 
 // localNetworks returns the IPv4 networks of all interfaces that are up and not loopback.
