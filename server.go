@@ -21,7 +21,11 @@ import (
 //	GETFILES:<path>   -> "FILES:<json []fileData>\n"
 //	REQUEST:<path>    -> "SIZE:<bytes>\n" followed by the raw file contents
 //
-// Any request may instead be answered with "ERROR:<message>\n".
+// Any request may instead be answered with "ERROR:<message>\n". Lines longer than
+// maxRequestLine are answered with an error and the connection is closed.
+// maxRequestLine caps a request line so a client can't make the server buffer without limit.
+const maxRequestLine = 64 << 10
+
 type fileServer struct {
 	dir func() string
 	// onActivity, if set, is called when a client connects, disconnects or downloads a file.
@@ -113,13 +117,17 @@ func (s *fileServer) handleConn(conn net.Conn) {
 	defer s.report(serverActivity{Kind: "disconnected", Client: client})
 	defer conn.Close()
 
-	reader := bufio.NewReader(conn)
+	reader := bufio.NewReaderSize(conn, maxRequestLine)
 	for {
-		line, err := reader.ReadString('\n')
+		line, err := reader.ReadSlice('\n')
+		if err == bufio.ErrBufferFull {
+			sendError(conn, "request too long")
+			return
+		}
 		if err != nil {
 			return
 		}
-		msg := strings.TrimRight(line, messageDelim)
+		msg := strings.TrimRight(string(line), messageDelim)
 		writeLog("requests.log", fmt.Sprintf("%s: %s", client, msg))
 
 		cmd, arg, _ := strings.Cut(msg, ":")

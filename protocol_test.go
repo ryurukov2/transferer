@@ -186,3 +186,15 @@ func TestParseDiscoveryReply(t *testing.T) {
 		}
 	}
 }
+
+func TestVeryLongLine(t *testing.T) {
+	conn, r := rawConn(t, t.TempDir())
+	long := "GETFILES:" + strings.Repeat("a", 1<<20) + "\r\n"
+	if got := roundTrip(t, conn, r, long); !strings.HasPrefix(got, "ERROR:") {
+		t.Errorf("long line -> %.40q", got)
+	}
+	// The server drops a client that sends oversized requests.
+	if _, err := r.ReadString('\n'); err != io.EOF {
+		t.Errorf("connection still open after an oversized request: %v", err)
+	}
+}
