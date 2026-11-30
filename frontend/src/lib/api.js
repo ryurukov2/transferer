@@ -1,0 +1,43 @@
+// Single entry point to the backend. Views import from here instead of the generated
+// wailsjs bindings, so another runtime (e.g. a Capacitor plugin on Android) can be
+// plugged in later without touching the UI.
+import * as App from "../../wailsjs/go/main/App.js";
+import * as runtime from "../../wailsjs/runtime/runtime.js";
+
+const isWails = () => typeof window !== "undefined" && Boolean(window.go?.main?.App && window.runtime);
+
+const unsupported = (name) =>
+  new Error(`${name} is unavailable: Transferer's backend was not found (not running inside the desktop app)`);
+
+// Wraps a Wails binding so it rejects with a clear error outside Wails.
+const call =
+  (name) =>
+  (...args) =>
+    isWails() ? App[name](...args) : Promise.reject(unsupported(name));
+
+// Server mode
+export const StartServer = call("StartServer");
+export const Stop = call("Stop");
+export const GetLocalAddresses = call("GetLocalAddresses");
+export const GetSharedDir = call("GetSharedDir");
+export const ListSharedFiles = call("ListSharedFiles");
+export const OpenSharedDir = call("OpenSharedDir");
+export const SelectSharedDir = call("SelectSharedDir");
+
+// Client mode
+export const DiscoverServers = call("DiscoverServers");
+export const Connect = call("Connect");
+export const GetRemoteDir = call("GetRemoteDir");
+export const ListRemoteFiles = call("ListRemoteFiles");
+export const DownloadFile = call("DownloadFile");
+export const CancelDownload = call("CancelDownload");
+export const GetSaveDir = call("GetSaveDir");
+export const OpenSaveDir = call("OpenSaveDir");
+export const SelectSaveDir = call("SelectSaveDir");
+
+// Subscribes to a backend event ("server-activity", "download-progress") and returns
+// an unsubscribe function.
+export function EventsOn(event, callback) {
+  if (!isWails()) throw unsupported(`EventsOn("${event}")`);
+  return runtime.EventsOn(event, callback);
+}

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { StartServer, Stop } from "../wailsjs/go/main/App.js";
+import { StartServer, Stop } from "./lib/api.js";
 import { ToastProvider, useToast } from "./components/Toast.jsx";
 import { errorMessage } from "./lib/format.js";
 import ClientView from "./views/ClientView.jsx";

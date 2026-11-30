@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import {
+  EventsOn,
   GetLocalAddresses,
   GetSharedDir,
   ListSharedFiles,
   OpenSharedDir,
   SelectSharedDir,
-} from "../../wailsjs/go/main/App.js";
-import { EventsOn } from "../../wailsjs/runtime/runtime.js";
+} from "../lib/api.js";
 import FileBrowser from "../components/FileBrowser.jsx";
 import { DownloadIcon, UserIcon } from "../components/icons.jsx";
 import { useToast } from "../components/Toast.jsx";

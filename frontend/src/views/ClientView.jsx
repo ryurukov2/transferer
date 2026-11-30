@@ -4,13 +4,13 @@ import {
   Connect,
   DiscoverServers,
   DownloadFile,
+  EventsOn,
   GetRemoteDir,
   GetSaveDir,
   ListRemoteFiles,
   OpenSaveDir,
   SelectSaveDir,
-} from "../../wailsjs/go/main/App.js";
-import { EventsOn } from "../../wailsjs/runtime/runtime.js";
+} from "../lib/api.js";
 import FileBrowser from "../components/FileBrowser.jsx";
 import { DownloadIcon, RefreshIcon, ServerIcon, XIcon } from "../components/icons.jsx";
 import { useToast } from "../components/Toast.jsx";
