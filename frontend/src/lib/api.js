@@ -36,8 +36,16 @@ export const OpenSaveDir = call("OpenSaveDir");
 export const SelectSaveDir = call("SelectSaveDir");
 
 // Subscribes to a backend event ("server-activity", "download-progress") and returns
-// an unsubscribe function.
+// an unsubscribe function. Outside Wails it warns once and returns a no-op, so a
+// subscription inside useEffect doesn't take down the whole UI.
+let warnedEvents = false;
 export function EventsOn(event, callback) {
-  if (!isWails()) throw unsupported(`EventsOn("${event}")`);
+  if (!isWails()) {
+    if (!warnedEvents) {
+      warnedEvents = true;
+      console.warn(unsupported(`EventsOn("${event}")`).message);
+    }
+    return () => {};
+  }
   return runtime.EventsOn(event, callback);
 }

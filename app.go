@@ -9,8 +9,20 @@ import (
 	"transferer/core"
 )
 
-// fileData is the entry type returned to the frontend (keeps the generated bindings stable).
-type fileData = core.FileData
+// fileData is the entry type returned to the frontend. It is a defined type, not an alias,
+// so the generated bindings keep naming it main.fileData.
+type fileData core.FileData
+
+func toFileData(files []core.FileData, err error) ([]fileData, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := make([]fileData, len(files))
+	for i, f := range files {
+		out[i] = fileData(f)
+	}
+	return out, nil
+}
 
 // App is bound to the frontend; its exported methods are callable from JavaScript.
 // Methods that return an error reject the JS promise with the error message.
@@ -66,7 +78,7 @@ func (a *App) ListSharedFiles(rel string) ([]fileData, error) {
 	if err != nil {
 		return nil, err
 	}
-	return core.ListDir(dir)
+	return toFileData(core.ListDir(dir))
 }
 
 // OpenSharedDir opens the shared folder in the system file manager.
@@ -90,7 +102,9 @@ func (a *App) Connect(addr string) error { return a.client.Connect(addr) }
 func (a *App) GetRemoteDir() (string, error) { return a.client.RemoteDir() }
 
 // ListRemoteFiles lists a folder on the server, relative to its shared folder.
-func (a *App) ListRemoteFiles(rel string) ([]fileData, error) { return a.client.ListFiles(rel) }
+func (a *App) ListRemoteFiles(rel string) ([]fileData, error) {
+	return toFileData(a.client.ListFiles(rel))
+}
 
 // DownloadFile saves the remote file at rel into the save folder and returns its local path.
 // Progress is emitted as "download-progress" events: {path, done, total}.

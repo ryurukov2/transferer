@@ -49,7 +49,9 @@ go test ./...    # protocol and path tests
    │  REQUEST:<path>    ──▶  SIZE:<bytes> + raw file bytes
 ```
 
-Any request can be answered with `ERROR:<message>`. Paths are relative to the shared folder; anything leading outside it (`..`, absolute paths, symlinks pointing elsewhere) is refused, and request lines are capped at 64 KiB. The protocol is plain text over a single TCP connection, small enough to implement from another language (an Android client is planned).
+Any request can be answered with `ERROR:<message>`. Paths are relative to the shared folder; anything leading outside it (`..`, absolute paths, symlinks pointing elsewhere) is refused, and request lines are capped at 64 KiB.
+
+Security note: symlinks inside the shared folder that point outside it are no longer served. The protocol is plain text over a single TCP connection, small enough to implement from another language (an Android client is planned).
 
 | File | What it does |
 | --- | --- |
