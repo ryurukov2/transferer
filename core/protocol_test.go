@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -58,26 +59,47 @@ func TestUnknownAndMalformedRequests(t *testing.T) {
 func TestTraversalVariants(t *testing.T) {
 	parent := t.TempDir()
 	shared := filepath.Join(parent, "shared")
-	os.Mkdir(shared, 0o755)
-	os.WriteFile(filepath.Join(parent, "secret.txt"), []byte("secret"), 0o644)
-	os.Mkdir(filepath.Join(parent, "private"), 0o755)
-	os.WriteFile(filepath.Join(shared, "ok.txt"), []byte("ok"), 0o644)
-	os.Mkdir(filepath.Join(shared, "sub"), 0o755)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(os.Mkdir(shared, 0o755))
+	must(os.WriteFile(filepath.Join(parent, "secret.txt"), []byte("secret"), 0o644))
+	must(os.Mkdir(filepath.Join(parent, "private"), 0o755))
+	must(os.WriteFile(filepath.Join(shared, "ok.txt"), []byte("ok"), 0o644))
+	must(os.Mkdir(filepath.Join(shared, "sub"), 0o755))
 	if err := os.Symlink(filepath.Join(parent, "secret.txt"), filepath.Join(shared, "link.txt")); err != nil {
 		t.Skip("symlinks unsupported:", err)
 	}
-	os.Symlink(filepath.Join(parent, "private"), filepath.Join(shared, "linkdir"))
-	os.Symlink(filepath.Join(shared, "ok.txt"), filepath.Join(shared, "inside.txt"))
+	must(os.Symlink(filepath.Join(parent, "private"), filepath.Join(shared, "linkdir")))
+	must(os.Symlink(filepath.Join(shared, "ok.txt"), filepath.Join(shared, "inside.txt")))
 
 	conn, r := rawConn(t, shared)
 	bad := []string{
 		"..", "../secret.txt", "sub/../../secret.txt", "/etc/passwd", filepath.Join(parent, "secret.txt"),
-		`..\secret.txt`, `sub\..\..\secret.txt`, "link.txt", "linkdir", "linkdir/x",
+		"link.txt", "linkdir", "linkdir/x",
+	}
+	backslashed := []string{`..\secret.txt`, `sub\..\..\secret.txt`}
+	if runtime.GOOS == "windows" {
+		// Backslashes are separators on Windows, so these must be refused as traversal.
+		bad = append(bad, backslashed...)
+	} else {
+		// Elsewhere they are plain file names inside the shared folder and are served as such.
+		for _, name := range backslashed {
+			must(os.WriteFile(filepath.Join(shared, name), []byte("local"), 0o644))
+			if got := roundTrip(t, conn, r, "REQUEST:"+name+"\r\n"); got != "SIZE:5" {
+				t.Fatalf("REQUEST:%s -> %q, want the local file", name, got)
+			}
+			if body := make([]byte, 5); readFull(r, body) != nil || string(body) != "local" {
+				t.Fatalf("REQUEST:%s served %q", name, body)
+			}
+		}
 	}
 	for _, p := range bad {
 		if got := roundTrip(t, conn, r, "REQUEST:"+p+"\r\n"); !strings.HasPrefix(got, "ERROR:") {
-			t.Errorf("REQUEST:%s -> %q", p, got)
-			return // the stream is now out of sync
+			t.Fatalf("REQUEST:%s -> %q", p, got) // the stream is now out of sync
 		}
 		if got := roundTrip(t, conn, r, "GETFILES:"+p+"\r\n"); !strings.HasPrefix(got, "ERROR:") {
 			t.Errorf("GETFILES:%s -> %q", p, got)
@@ -87,6 +109,11 @@ func TestTraversalVariants(t *testing.T) {
 	if got := roundTrip(t, conn, r, "REQUEST:inside.txt\r\n"); got != "SIZE:2" {
 		t.Errorf("REQUEST:inside.txt -> %q", got)
 	}
+}
+
+func readFull(r *bufio.Reader, b []byte) error {
+	_, err := io.ReadFull(r, b)
+	return err
 }
 
 // fakeServer answers the first request on a pipe with reply, then closes.
