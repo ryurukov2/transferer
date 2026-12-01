@@ -49,16 +49,19 @@ go test ./...    # protocol and path tests
    │  REQUEST:<path>    ──▶  SIZE:<bytes> + raw file bytes
 ```
 
-Any request can be answered with `ERROR:<message>`. The protocol is plain text over a single TCP connection, small enough to implement from another language (an Android client is planned).
+Any request can be answered with `ERROR:<message>`. Paths are relative to the shared folder; anything leading outside it (`..`, absolute paths, symlinks pointing elsewhere) is refused, and request lines are capped at 64 KiB. The protocol is plain text over a single TCP connection, small enough to implement from another language (an Android client is planned).
 
 | File | What it does |
 | --- | --- |
-| `server.go` | UDP discovery replies, TCP request handling, streaming files |
-| `client.go` | discovery broadcast per network interface, requests, downloads with progress |
-| `common.go` | shared constants, directory listing, path checks, unique file names |
-| `config.go` | remembered folders (JSON in the user config dir) |
-| `app.go` | methods exposed to the frontend through Wails bindings |
+| `core/` | Wails-free Go core, reusable by other front ends (e.g. a future mobile app) |
+| `core/server.go` | UDP discovery replies, TCP request handling, streaming files |
+| `core/client.go` | requests and downloads with progress and cancel |
+| `core/discovery.go` | discovery broadcast per network interface, local addresses |
+| `core/common.go` | shared constants, directory listing, path checks, unique file names |
+| `core/config.go` | remembered folders (JSON in the user config dir) |
+| `app.go` | thin Wails wrapper exposing the core to the frontend |
 | `frontend/` | React UI: home, sharing view, file browser |
+| `frontend/src/lib/api.js` | the only place the UI talks to the backend (wraps the Wails bindings) |
 
 ## Limitations
 
