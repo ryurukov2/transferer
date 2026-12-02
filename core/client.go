@@ -20,7 +20,8 @@ const requestTimeout = 10 * time.Second
 
 var (
 	ErrNotConnected      = errors.New("not connected to a server")
-	ErrDownloadCancelled = errors.New("download cancelled")
+	ErrCancelled         = errors.New("transfer cancelled")
+	ErrUploadUnsupported = errors.New("this server doesn't accept uploads: update Transferer on the server")
 )
 
 // NewClient returns a client that is not connected yet.
@@ -34,10 +35,10 @@ type Client struct {
 	conn   net.Conn
 	reader *bufio.Reader
 
-	// cancelMu guards the fields used to abort a download from another goroutine.
-	cancelMu    sync.Mutex
-	downloading net.Conn
-	cancelled   bool
+	// cancelMu guards the fields used to abort a transfer from another goroutine.
+	cancelMu  sync.Mutex
+	active    net.Conn
+	cancelled bool
 }
 
 func (c *Client) Connect(addr string) error {
@@ -77,6 +78,11 @@ func (c *Client) request(cmd, wantPrefix string) (string, error) {
 		c.closeLocked()
 		return "", fmt.Errorf("connection lost: %w", err)
 	}
+	return c.readReply(wantPrefix)
+}
+
+// readReply reads one reply line and returns it with wantPrefix removed. Callers must hold mu.
+func (c *Client) readReply(wantPrefix string) (string, error) {
 	line, err := c.reader.ReadString('\n')
 	if err != nil {
 		c.closeLocked()
@@ -115,7 +121,7 @@ func (c *Client) ListFiles(rel string) ([]FileData, error) {
 	return files, nil
 }
 
-// download fetches the remote file at rel into saveDir and returns the local path.
+// Download fetches the remote file at rel into saveDir and returns the local path.
 // progress (which may be nil) is told periodically with the number of bytes received so far.
 func (c *Client) Download(rel, saveDir string, progress ProgressHandler) (string, error) {
 	if rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) {
@@ -123,17 +129,25 @@ func (c *Client) Download(rel, saveDir string, progress ProgressHandler) (string
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	defer c.beginTransfer()()
+	return c.downloadLocked(rel, saveDir, progress)
+}
 
+// beginTransfer makes the current connection cancellable and returns a function that ends it.
+// Callers must hold mu.
+func (c *Client) beginTransfer() (end func()) {
 	c.cancelMu.Lock()
 	c.cancelled = false
-	c.downloading = c.conn
+	c.active = c.conn
 	c.cancelMu.Unlock()
-	defer func() {
+	return func() {
 		c.cancelMu.Lock()
-		c.downloading = nil
+		c.active = nil
 		c.cancelMu.Unlock()
-	}()
+	}
+}
 
+func (c *Client) downloadLocked(rel, saveDir string, progress ProgressHandler) (string, error) {
 	sizeStr, err := c.request("REQUEST:"+rel, "SIZE:")
 	if err != nil {
 		return "", err
@@ -161,7 +175,7 @@ func (c *Client) Download(rel, saveDir string, progress ProgressHandler) (string
 		os.Remove(dest)
 		c.closeLocked()
 		if c.wasCancelled() {
-			return "", ErrDownloadCancelled
+			return "", ErrCancelled
 		}
 		return "", fmt.Errorf("transfer interrupted: %w", err)
 	}
@@ -169,14 +183,14 @@ func (c *Client) Download(rel, saveDir string, progress ProgressHandler) (string
 	return dest, nil
 }
 
-// cancelDownload aborts an in-progress download by closing its connection.
-// It deliberately doesn't take mu, which the download is holding.
-func (c *Client) CancelDownload() {
+// CancelTransfer aborts the download or upload in progress by closing its connection.
+// It deliberately doesn't take mu, which the transfer is holding.
+func (c *Client) CancelTransfer() {
 	c.cancelMu.Lock()
 	defer c.cancelMu.Unlock()
-	if c.downloading != nil {
+	if c.active != nil {
 		c.cancelled = true
-		c.downloading.Close()
+		c.active.Close()
 	}
 }
 
@@ -186,7 +200,7 @@ func (c *Client) wasCancelled() bool {
 	return c.cancelled
 }
 
-// ProgressHandler receives download progress in bytes.
+// ProgressHandler receives transfer progress in bytes.
 type ProgressHandler interface {
 	OnProgress(done, total int64)
 }

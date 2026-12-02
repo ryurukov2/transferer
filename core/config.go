@@ -18,6 +18,8 @@ type Config struct {
 type configData struct {
 	SharedDir string `json:"sharedDir"`
 	SaveDir   string `json:"saveDir"`
+	// AllowUploads lets clients send files into the shared folder (off unless enabled).
+	AllowUploads bool `json:"allowUploads"`
 }
 
 // LoadConfig reads the config from the user config dir, defaulting both folders
@@ -68,6 +70,19 @@ func (c *Config) SetSharedDir(dir string) error {
 func (c *Config) SetSaveDir(dir string) error {
 	c.mu.Lock()
 	c.data.SaveDir = dir
+	c.mu.Unlock()
+	return c.save()
+}
+
+func (c *Config) AllowUploads() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.data.AllowUploads
+}
+
+func (c *Config) SetAllowUploads(on bool) error {
+	c.mu.Lock()
+	c.data.AllowUploads = on
 	c.mu.Unlock()
 	return c.save()
 }

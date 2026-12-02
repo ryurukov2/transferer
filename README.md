@@ -8,7 +8,8 @@ Built with **Go** and **[Wails](https://wails.io)** (a Go backend with a React +
 
 - **Automatic discovery**: clients broadcast on the local network and list every Transferer that's sharing, so there's no IP address to type (you can still enter one by hand).
 - **Browse before you download**: navigate the shared folder's subfolders, see sizes, download single files.
-- **Progress and cancel** for downloads; files never overwrite each other (`report.pdf` becomes `report (1).pdf`).
+- **Uploads (opt-in)**: the sharing computer can tick **Allow uploads** (off by default, remembered) so others can send files into the shared folder.
+- **Progress and cancel** for downloads and uploads; files never overwrite each other (`report.pdf` becomes `report (1).pdf`).
 - **Your folders**: choose which folder to share and where received files go; both are remembered between launches.
 - **Safe paths**: every requested path is resolved inside the shared folder, so a client can't read anything outside it.
 
@@ -23,6 +24,7 @@ Both computers need to be on the same network, and the firewall must allow **UDP
 1. On the computer with the files: **Share files**, pick the folder and start sharing.
 2. On the other computer: **Receive files**. Servers on the network show up within a couple of seconds; pick one.
 3. Browse and download. Received files go to the save folder (changeable in the app).
+4. To send a file the other way, open the target folder and click **Upload file** (the sharing computer must have **Allow uploads** on).
 
 ## Build from source
 
@@ -47,17 +49,21 @@ go test ./...    # protocol and path tests
    │  GETDIR            ──▶  DIR:<shared folder>
    │  GETFILES:<path>   ──▶  FILES:<json list>
    │  REQUEST:<path>    ──▶  SIZE:<bytes> + raw file bytes
+   │  UPLOAD:<size>:<path> ──▶  READY, then <size> raw bytes ──▶ OK:<saved path>
 ```
 
-Any request can be answered with `ERROR:<message>`. Paths are relative to the shared folder; anything leading outside it (`..`, absolute paths, symlinks pointing elsewhere) is refused, and request lines are capped at 64 KiB.
+Any request can be answered with `ERROR:<message>`. Paths are relative to the shared folder; anything leading outside it (`..`, absolute paths, symlinks pointing elsewhere) is refused, and request lines are capped at 64 KiB. Uploads are written to a hidden temp file and renamed into place only when complete (a dropped connection leaves nothing behind), never overwrite an existing file, and are limited to 256 GiB. A server from before uploads existed answers `ERROR:unknown request`, which the client reports as "update Transferer on the server".
 
-Security note: symlinks inside the shared folder that point outside it are no longer served. The protocol is plain text over a single TCP connection, small enough to implement from another language (an Android client is planned).
+Security note: symlinks inside the shared folder that point outside it are no longer served.
+
+The protocol is plain text over a single TCP connection, small enough to implement from another language (an Android client is planned).
 
 | File | What it does |
 | --- | --- |
 | `core/` | Wails-free Go core, reusable by other front ends (e.g. a future mobile app) |
 | `core/server.go` | UDP discovery replies, TCP request handling, streaming files |
 | `core/client.go` | requests and downloads with progress and cancel |
+| `core/upload.go` | uploads: client sending and server receiving (temp file, no overwrite) |
 | `core/discovery.go` | discovery broadcast per network interface, local addresses |
 | `core/common.go` | shared constants, directory listing, path checks, unique file names |
 | `core/config.go` | remembered folders (JSON in the user config dir) |

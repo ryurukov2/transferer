@@ -23,6 +23,8 @@ export const GetSharedDir = call("GetSharedDir");
 export const ListSharedFiles = call("ListSharedFiles");
 export const OpenSharedDir = call("OpenSharedDir");
 export const SelectSharedDir = call("SelectSharedDir");
+export const GetAllowUploads = call("GetAllowUploads");
+export const SetAllowUploads = call("SetAllowUploads");
 
 // Client mode
 export const DiscoverServers = call("DiscoverServers");
@@ -30,12 +32,13 @@ export const Connect = call("Connect");
 export const GetRemoteDir = call("GetRemoteDir");
 export const ListRemoteFiles = call("ListRemoteFiles");
 export const DownloadFile = call("DownloadFile");
-export const CancelDownload = call("CancelDownload");
+export const UploadFile = call("UploadFile");
+export const CancelDownload = call("CancelDownload"); // cancels uploads too
 export const GetSaveDir = call("GetSaveDir");
 export const OpenSaveDir = call("OpenSaveDir");
 export const SelectSaveDir = call("SelectSaveDir");
 
-// Subscribes to a backend event ("server-activity", "download-progress") and returns
+// Subscribes to a backend event ("server-activity", "download-progress", "upload-progress") and returns
 // an unsubscribe function. Outside Wails it warns once and returns a no-op, so a
 // subscription inside useEffect doesn't take down the whole UI.
 let warnedEvents = false;

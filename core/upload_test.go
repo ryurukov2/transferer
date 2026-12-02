@@ -1,0 +1,171 @@
+package core
+
+import (
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// recorder collects server activity.
+type recorder struct {
+	mu   sync.Mutex
+	acts []Activity
+}
+
+func (r *recorder) OnActivity(a *Activity) {
+	r.mu.Lock()
+	r.acts = append(r.acts, *a)
+	r.mu.Unlock()
+}
+
+func (r *recorder) has(kind, path string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, a := range r.acts {
+		if a.Kind == kind && a.Path == path {
+			return true
+		}
+	}
+	return false
+}
+
+func uploadServer(dir string, allow bool) *Server {
+	srv := NewServer(staticDir(dir))
+	srv.SetAllowUploads(allow)
+	return srv
+}
+
+func writeTemp(t *testing.T, name, content string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// visible lists dir's entries, including hidden temp files.
+func entries(t *testing.T, dir string) []string {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, e := range es {
+		names = append(names, e.Name())
+	}
+	return names
+}
+
+func TestUpload(t *testing.T) {
+	shared := t.TempDir()
+	os.Mkdir(filepath.Join(shared, "sub"), 0o755)
+	os.WriteFile(filepath.Join(shared, "sub", "a.txt"), []byte("old"), 0o644)
+	srv := uploadServer(shared, true)
+	rec := &recorder{}
+	srv.SetActivityHandler(rec)
+	c := connectTo(t, srv)
+
+	local := writeTemp(t, "a.txt", "new content")
+	var last int64
+	saved, err := c.Upload(local, "sub", ProgressFunc(func(done, total int64) { last = done }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved != "sub/a (1).txt" || last != 11 {
+		t.Errorf("saved = %q, progress = %d", saved, last)
+	}
+	if got, _ := os.ReadFile(filepath.Join(shared, "sub", "a.txt")); string(got) != "old" {
+		t.Errorf("existing file overwritten: %q", got)
+	}
+	if got, _ := os.ReadFile(filepath.Join(shared, "sub", "a (1).txt")); string(got) != "new content" {
+		t.Errorf("uploaded content = %q", got)
+	}
+	if !rec.has("upload", "sub/a (1).txt") {
+		t.Errorf("no upload activity: %+v", rec.acts)
+	}
+
+	// Empty files and the shared folder root work too, and the connection stays usable.
+	empty := writeTemp(t, "empty.txt", "")
+	if saved, err := c.Upload(empty, "", nil); err != nil || saved != "empty.txt" {
+		t.Errorf("empty upload = %q, %v", saved, err)
+	}
+	if _, err := c.RemoteDir(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestUploadRejected(t *testing.T) {
+	shared := t.TempDir()
+	local := writeTemp(t, "a.txt", "x")
+
+	c := connectTo(t, uploadServer(shared, false))
+	if _, err := c.Upload(local, "", nil); err == nil || !strings.Contains(err.Error(), "turned off") {
+		t.Errorf("uploads while off: %v", err)
+	}
+	if _, err := c.Upload(local, "../", nil); err == nil {
+		t.Error("client accepted a folder outside the share")
+	}
+
+	conn, r := rawConnTo(t, uploadServer(shared, true))
+	for _, req := range []string{
+		"UPLOAD:1:../a.txt", "UPLOAD:1:/tmp/a.txt", "UPLOAD:1:.bashrc", "UPLOAD:1:", "UPLOAD:1:missing/a.txt",
+		"UPLOAD:x:a.txt", "UPLOAD:-1:a.txt", "UPLOAD:1:..", "UPLOAD:999999999999999:a.txt",
+	} {
+		if got := roundTrip(t, conn, r, req+"\r\n"); !strings.HasPrefix(got, "ERROR:") {
+			t.Fatalf("%s -> %q", req, got)
+		}
+	}
+	if es := entries(t, shared); len(es) != 0 {
+		t.Errorf("rejected uploads left files: %v", es)
+	}
+}
+
+func TestUploadDisconnectMidFile(t *testing.T) {
+	shared := t.TempDir()
+	conn, r := rawConnTo(t, uploadServer(shared, true))
+	if got := roundTrip(t, conn, r, "UPLOAD:100:a.txt\r\n"); got != "READY" {
+		t.Fatalf("got %q", got)
+	}
+	io.WriteString(conn, "0123456789")
+	conn.Close()
+	waitFor(t, func() bool { return len(entries(t, shared)) == 0 })
+}
+
+func TestCancelUpload(t *testing.T) {
+	shared := t.TempDir()
+	local := writeTemp(t, "big.bin", strings.Repeat("x", 4<<20))
+	c := connectTo(t, uploadServer(shared, true))
+	_, err := c.Upload(local, "", ProgressFunc(func(done, total int64) {
+		if done < total {
+			c.CancelTransfer()
+		}
+	}))
+	if !errors.Is(err, ErrCancelled) {
+		t.Fatalf("err = %v, want ErrCancelled", err)
+	}
+	waitFor(t, func() bool { return len(entries(t, shared)) == 0 })
+}
+
+func TestUploadToOldServer(t *testing.T) {
+	c := fakeServer(t, "ERROR:unknown request\n")
+	if _, err := c.Upload(writeTemp(t, "a.txt", "x"), "", nil); !errors.Is(err, ErrUploadUnsupported) {
+		t.Errorf("err = %v, want ErrUploadUnsupported", err)
+	}
+}
+
+func waitFor(t *testing.T, cond func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		if cond() {
+			return
+		}
+	}
+	t.Error("condition not met in time")
+}

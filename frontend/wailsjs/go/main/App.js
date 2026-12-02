@@ -18,6 +18,10 @@ export function DownloadFile(arg1) {
   return window['go']['main']['App']['DownloadFile'](arg1);
 }
 
+export function GetAllowUploads() {
+  return window['go']['main']['App']['GetAllowUploads']();
+}
+
 export function GetLocalAddresses() {
   return window['go']['main']['App']['GetLocalAddresses']();
 }
@@ -58,10 +62,18 @@ export function SelectSharedDir() {
   return window['go']['main']['App']['SelectSharedDir']();
 }
 
+export function SetAllowUploads(arg1) {
+  return window['go']['main']['App']['SetAllowUploads'](arg1);
+}
+
 export function StartServer() {
   return window['go']['main']['App']['StartServer']();
 }
 
 export function Stop() {
   return window['go']['main']['App']['Stop']();
+}
+
+export function UploadFile(arg1) {
+  return window['go']['main']['App']['UploadFile'](arg1);
 }

@@ -16,8 +16,12 @@ import (
 // for sending hand-written requests.
 func rawConn(t *testing.T, dir string) (net.Conn, *bufio.Reader) {
 	t.Helper()
+	return rawConnTo(t, NewServer(staticDir(dir)))
+}
+
+func rawConnTo(t *testing.T, srv *Server) (net.Conn, *bufio.Reader) {
+	t.Helper()
 	serverConn, clientConn := net.Pipe()
-	srv := NewServer(staticDir(dir))
 	go srv.handleConn(serverConn)
 	t.Cleanup(func() { clientConn.Close() })
 	clientConn.SetDeadline(time.Now().Add(5 * time.Second))

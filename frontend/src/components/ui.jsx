@@ -80,3 +80,20 @@ export function EmptyState({ icon, title, children }) {
     </div>
   );
 }
+
+export function Toggle({ label, hint, checked, onChange }) {
+  return (
+    <label className="flex cursor-pointer items-center gap-3 text-sm text-slate-200">
+      <input
+        type="checkbox"
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="h-4 w-4 accent-sky-500"
+      />
+      <span className="min-w-0 flex-1">
+        {label}
+        {hint && <span className="block text-xs text-slate-500">{hint}</span>}
+      </span>
+    </label>
+  );
+}

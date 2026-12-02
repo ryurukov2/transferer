@@ -10,9 +10,10 @@ import {
   ListRemoteFiles,
   OpenSaveDir,
   SelectSaveDir,
+  UploadFile,
 } from "../lib/api.js";
 import FileBrowser from "../components/FileBrowser.jsx";
-import { DownloadIcon, RefreshIcon, ServerIcon, XIcon } from "../components/icons.jsx";
+import { DownloadIcon, RefreshIcon, ServerIcon, UploadIcon, XIcon } from "../components/icons.jsx";
 import { useToast } from "../components/Toast.jsx";
 import { Button, EmptyState, FolderField, PageHeader, Panel, Spinner } from "../components/ui.jsx";
 import { errorMessage, formatBytes } from "../lib/format.js";
@@ -83,13 +84,13 @@ function ServerSidebar({ servers, scanning, connected, connecting, onScan, onCon
   );
 }
 
-function DownloadProgress({ path, done, total, onCancel }) {
+function TransferProgress({ verb, path, done, total, onCancel }) {
   const pct = total ? Math.round((done / total) * 100) : 0;
   return (
     <div>
       <div className="mb-1.5 flex items-center gap-2 text-sm text-slate-300">
         <span className="min-w-0 flex-1 truncate">
-          Downloading {basename(path)}… <span className="text-slate-500">{pct}%</span>
+          {verb} {basename(path)}… <span className="text-slate-500">{pct}%</span>
         </span>
         <Button variant="ghost" onClick={onCancel} className="shrink-0 px-2 py-1 text-xs">
           <XIcon className="h-3.5 w-3.5" /> Cancel
@@ -156,26 +157,54 @@ function ClientView({ onBack }) {
   useEffect(() => {
     GetSaveDir().then(setSaveDir);
     scan();
-    return EventsOn("download-progress", setProgress);
+    // Progress events only update a transfer this view started.
+    const update = (p) => setProgress((prev) => prev && { ...prev, ...p });
+    const offDownload = EventsOn("download-progress", update);
+    const offUpload = EventsOn("upload-progress", update);
+    return () => {
+      offDownload();
+      offUpload();
+    };
     // Run once on mount; scan is intentionally not re-triggered.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const download = async (path = selected) => {
     if (!path || progress) return;
-    setProgress({ path, done: 0, total: 0 });
+    setProgress({ verb: "Downloading", path, done: 0, total: 0 });
     try {
       const saved = await DownloadFile(path);
       notify(`Saved ${saved}`);
     } catch (err) {
-      const msg = errorMessage(err);
-      const cancelled = msg === "download cancelled";
-      notify(cancelled ? "Download cancelled" : `Download failed: ${msg}`, { type: cancelled ? "success" : "error" });
-      // An interrupted transfer drops the connection; reconnect where we were.
-      if (connected) connect(connected, browser.path);
+      transferFailed("Download", err);
     } finally {
       setProgress(null);
     }
+  };
+
+  const upload = async () => {
+    if (!connected || progress) return;
+    const folder = browser.path;
+    setProgress({ verb: "Uploading", path: "a file", done: 0, total: 0 });
+    try {
+      const saved = await UploadFile(folder);
+      if (saved) {
+        notify(`Uploaded as ${saved}`);
+        openFolder(folder);
+      }
+    } catch (err) {
+      transferFailed("Upload", err);
+    } finally {
+      setProgress(null);
+    }
+  };
+
+  const transferFailed = (what, err) => {
+    const msg = errorMessage(err);
+    const cancelled = msg === "transfer cancelled";
+    notify(cancelled ? `${what} cancelled` : `${what} failed: ${msg}`, { type: cancelled ? "success" : "error" });
+    // An interrupted transfer drops the connection; reconnect where we were.
+    if (connected) connect(connected, browser.path);
   };
 
   const changeSaveDir = async () => {
@@ -231,14 +260,19 @@ function ClientView({ onBack }) {
               </Button>
             </FolderField>
             {progress ? (
-              <DownloadProgress {...progress} onCancel={CancelDownload} />
+              <TransferProgress {...progress} onCancel={CancelDownload} />
             ) : (
-              <Button variant="primary" onClick={() => download()} disabled={!selected} className="w-full py-2.5">
-                <DownloadIcon className="h-4 w-4" />
-                <span className="truncate">
-                  {selected ? `Download ${basename(selected)}` : "Select a file to download"}
-                </span>
-              </Button>
+              <div className="flex gap-2">
+                <Button variant="primary" onClick={() => download()} disabled={!selected} className="min-w-0 flex-1 py-2.5">
+                  <DownloadIcon className="h-4 w-4" />
+                  <span className="truncate">
+                    {selected ? `Download ${basename(selected)}` : "Select a file to download"}
+                  </span>
+                </Button>
+                <Button onClick={upload} disabled={!connected} className="shrink-0 py-2.5" title="Send a file to this folder">
+                  <UploadIcon className="h-4 w-4" /> Upload file
+                </Button>
+              </div>
             )}
             <p className="text-center text-xs text-slate-500">
               Click a folder to open it · double-click a file to download it

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"path/filepath"
 	"time"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -35,9 +36,11 @@ type App struct {
 
 func NewApp() *App {
 	cfg := core.LoadConfig()
+	server := core.NewServer(cfg)
+	server.SetAllowUploads(cfg.AllowUploads())
 	return &App{
 		cfg:    cfg,
-		server: core.NewServer(cfg),
+		server: server,
 		client: core.NewClient(),
 	}
 }
@@ -93,6 +96,14 @@ func (a *App) SelectSharedDir() (string, error) {
 	return dir, a.cfg.SetSharedDir(dir)
 }
 
+func (a *App) GetAllowUploads() bool { return a.cfg.AllowUploads() }
+
+// SetAllowUploads turns accepting uploads on or off; the choice is remembered.
+func (a *App) SetAllowUploads(on bool) error {
+	a.server.SetAllowUploads(on)
+	return a.cfg.SetAllowUploads(on)
+}
+
 // ---- Client mode ----
 
 func (a *App) DiscoverServers() ([]string, error) { return core.DiscoverServers(2 * time.Second) }
@@ -116,8 +127,24 @@ func (a *App) DownloadFile(rel string) (string, error) {
 	}))
 }
 
-// CancelDownload aborts the download in progress, if any.
-func (a *App) CancelDownload() { a.client.CancelDownload() }
+// CancelDownload aborts the download or upload in progress, if any.
+func (a *App) CancelDownload() { a.client.CancelTransfer() }
+
+// UploadFile asks for a local file and sends it into the remote folder rel. It returns the
+// path the server saved it under, or "" if the user cancels the picker.
+// Progress is emitted as "upload-progress" events: {path, done, total}.
+func (a *App) UploadFile(rel string) (string, error) {
+	local, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Select a file to upload"})
+	if err != nil || local == "" {
+		return "", err
+	}
+	name := filepath.Base(local)
+	return a.client.Upload(local, rel, core.ProgressFunc(func(done, total int64) {
+		runtime.EventsEmit(a.ctx, "upload-progress", map[string]any{
+			"path": name, "done": done, "total": total,
+		})
+	}))
+}
 
 func (a *App) GetSaveDir() string { return a.cfg.SaveDir() }
 

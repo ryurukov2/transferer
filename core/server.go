@@ -20,16 +20,20 @@ import (
 //	GETDIR            -> "DIR:<absolute shared folder>\n"
 //	GETFILES:<path>   -> "FILES:<json []FileData>\n"
 //	REQUEST:<path>    -> "SIZE:<bytes>\n" followed by the raw file contents
+//	UPLOAD:<size>:<path> -> "READY\n"; the client then sends exactly <size> raw bytes and
+//	                     the server answers "OK:<saved path>\n" (never overwrites)
 //
 // Any request may instead be answered with "ERROR:<message>\n". Lines longer than
 // maxRequestLine are answered with an error and the connection is closed.
 type Server struct {
 	dirs DirProvider
 
-	mu       sync.Mutex
-	activity ActivityHandler
-	udp      *net.UDPConn
-	tcp      net.Listener
+	mu           sync.Mutex
+	activity     ActivityHandler
+	allowUploads bool
+	uploadMu     sync.Mutex // serialises picking a free name and renaming into it
+	udp          *net.UDPConn
+	tcp          net.Listener
 }
 
 // maxRequestLine caps a request line so a client can't make the server buffer without limit.
@@ -55,6 +59,19 @@ func (s *Server) SetActivityHandler(h ActivityHandler) {
 	s.mu.Lock()
 	s.activity = h
 	s.mu.Unlock()
+}
+
+// SetAllowUploads turns accepting uploads from clients on or off (off by default).
+func (s *Server) SetAllowUploads(on bool) {
+	s.mu.Lock()
+	s.allowUploads = on
+	s.mu.Unlock()
+}
+
+func (s *Server) AllowUploads() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.allowUploads
 }
 
 // Start listens on TCPPort and answers discovery on UDPPort. Starting a running server does nothing.
@@ -122,7 +139,7 @@ func (s *Server) serveTCP(listener net.Listener) {
 
 // Activity describes something a client did, for display in the UI.
 type Activity struct {
-	Kind   string `json:"kind"` // "connected", "disconnected" or "download"
+	Kind   string `json:"kind"` // "connected", "disconnected", "download" or "upload"
 	Client string `json:"client"`
 	Path   string `json:"path,omitempty"`
 	Size   int64  `json:"size,omitempty"`
@@ -165,6 +182,10 @@ func (s *Server) handleConn(conn net.Conn) {
 		case "REQUEST":
 			if size, ok := s.sendFile(conn, arg); ok {
 				s.report(Activity{Kind: "download", Client: client, Path: arg, Size: size})
+			}
+		case "UPLOAD":
+			if !s.receiveFile(conn, reader, arg, client) {
+				return
 			}
 		default:
 			sendError(conn, "unknown request")

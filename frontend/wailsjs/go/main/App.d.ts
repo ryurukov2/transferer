@@ -10,6 +10,8 @@ export function DiscoverServers():Promise<Array<string>>;
 
 export function DownloadFile(arg1:string):Promise<string>;
 
+export function GetAllowUploads():Promise<boolean>;
+
 export function GetLocalAddresses():Promise<Array<string>>;
 
 export function GetRemoteDir():Promise<string>;
@@ -30,6 +32,10 @@ export function SelectSaveDir():Promise<string>;
 
 export function SelectSharedDir():Promise<string>;
 
+export function SetAllowUploads(arg1:boolean):Promise<void>;
+
 export function StartServer():Promise<void>;
 
 export function Stop():Promise<void>;
+
+export function UploadFile(arg1:string):Promise<string>;

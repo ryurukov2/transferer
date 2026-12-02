@@ -12,8 +12,13 @@ import (
 // newTestPair connects a Client to a Server serving dir over an in-memory pipe.
 func newTestPair(t *testing.T, dir string) *Client {
 	t.Helper()
+	return connectTo(t, NewServer(staticDir(dir)))
+}
+
+// connectTo connects a Client to srv over an in-memory pipe.
+func connectTo(t *testing.T, srv *Server) *Client {
+	t.Helper()
 	serverConn, clientConn := net.Pipe()
-	srv := NewServer(staticDir(dir))
 	go srv.handleConn(serverConn)
 	c := &Client{conn: clientConn, reader: bufio.NewReader(clientConn)}
 	t.Cleanup(c.Close)
@@ -89,18 +94,18 @@ func TestSubfolders(t *testing.T) {
 	}
 }
 
-func TestCancelDownload(t *testing.T) {
+func TestCancelTransfer(t *testing.T) {
 	shared, save := t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(shared, "big.bin"), make([]byte, 4<<20), 0o644)
 
 	c := newTestPair(t, shared)
 	_, err := c.Download("big.bin", save, ProgressFunc(func(done, total int64) {
 		if done < total {
-			c.CancelDownload()
+			c.CancelTransfer()
 		}
 	}))
-	if !errors.Is(err, ErrDownloadCancelled) {
-		t.Fatalf("err = %v, want ErrDownloadCancelled", err)
+	if !errors.Is(err, ErrCancelled) {
+		t.Fatalf("err = %v, want ErrCancelled", err)
 	}
 	if entries, _ := os.ReadDir(save); len(entries) != 0 {
 		t.Errorf("partial file left behind: %v", entries)

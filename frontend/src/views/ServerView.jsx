@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
 import {
   EventsOn,
+  GetAllowUploads,
   GetLocalAddresses,
   GetSharedDir,
   ListSharedFiles,
   OpenSharedDir,
   SelectSharedDir,
+  SetAllowUploads,
 } from "../lib/api.js";
 import FileBrowser from "../components/FileBrowser.jsx";
-import { DownloadIcon, UserIcon } from "../components/icons.jsx";
+import { DownloadIcon, UploadIcon, UserIcon } from "../components/icons.jsx";
 import { useToast } from "../components/Toast.jsx";
-import { Button, FolderField, PageHeader, Panel } from "../components/ui.jsx";
+import { Button, FolderField, PageHeader, Panel, Toggle } from "../components/ui.jsx";
 import { errorMessage, formatBytes } from "../lib/format.js";
 import { basename, useFileBrowser } from "../lib/useFileBrowser.js";
 
@@ -53,7 +55,7 @@ function ActivityFeed({ clients, events }) {
       <div className="min-h-0 flex-1 overflow-auto">
         {events.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-slate-500">
-            Nothing yet. Downloads from other computers will show up here.
+            Nothing yet. Downloads and uploads from other computers will show up here.
           </div>
         ) : (
           <ul className="divide-y divide-slate-800/70">
@@ -61,16 +63,18 @@ function ActivityFeed({ clients, events }) {
               <li key={i} className="flex gap-3 px-4 py-2.5 text-sm">
                 {e.kind === "download" ? (
                   <DownloadIcon className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                ) : e.kind === "upload" ? (
+                  <UploadIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
                 ) : (
                   <UserIcon className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
                 )}
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-slate-200" title={e.path}>
-                    {e.kind === "download" ? basename(e.path) : "Connected"}
+                    {e.kind === "connected" ? "Connected" : `${e.kind === "upload" ? "Received " : ""}${basename(e.path)}`}
                   </div>
                   <div className="text-xs text-slate-500">
                     <span className="font-mono">{e.client}</span>
-                    {e.kind === "download" && ` · ${formatBytes(e.size)}`} · {e.at.toLocaleTimeString()}
+                    {e.kind !== "connected" && ` · ${formatBytes(e.size ?? 0)}`} · {e.at.toLocaleTimeString()}
                   </div>
                 </div>
               </li>
@@ -86,12 +90,14 @@ function ServerView({ onBack }) {
   const notify = useToast();
   const [addresses, setAddresses] = useState([]);
   const [sharedDir, setSharedDir] = useState("");
+  const [allowUploads, setAllowUploadsState] = useState(false);
   const browser = useFileBrowser(ListSharedFiles);
   const { clients, events } = useServerActivity();
 
   useEffect(() => {
     GetLocalAddresses().then((a) => setAddresses(a ?? []));
     GetSharedDir().then(setSharedDir);
+    GetAllowUploads().then(setAllowUploadsState);
     browser.open("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -103,6 +109,15 @@ function ServerView({ onBack }) {
         setSharedDir(dir);
         browser.open("");
       }
+    } catch (err) {
+      notify(errorMessage(err), { type: "error" });
+    }
+  };
+
+  const toggleUploads = async (on) => {
+    try {
+      await SetAllowUploads(on);
+      setAllowUploadsState(on);
     } catch (err) {
       notify(errorMessage(err), { type: "error" });
     }
@@ -135,6 +150,14 @@ function ServerView({ onBack }) {
                 Open
               </Button>
             </FolderField>
+            <div className="mt-3 border-t border-slate-800 pt-3">
+              <Toggle
+                label="Allow uploads"
+                hint="Other computers can add files to the shared folder (existing files are never overwritten)"
+                checked={allowUploads}
+                onChange={toggleUploads}
+              />
+            </div>
           </Panel>
           <FileBrowser rootLabel="Shared folder" browser={browser} className="flex-1" />
         </div>

@@ -43,6 +43,12 @@ export const DownloadIcon = (p) => (
   </Icon>
 );
 
+export const UploadIcon = (p) => (
+  <Icon {...p}>
+    <path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+  </Icon>
+);
+
 export const RefreshIcon = (p) => (
   <Icon {...p}>
     <path d="M20 11a8 8 0 0 0-14.9-3M4 4v4h4M4 13a8 8 0 0 0 14.9 3M20 20v-4h-4" />
