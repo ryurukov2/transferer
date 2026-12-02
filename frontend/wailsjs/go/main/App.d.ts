@@ -10,6 +10,8 @@ export function DiscoverServers():Promise<Array<string>>;
 
 export function DownloadFile(arg1:string):Promise<string>;
 
+export function DownloadFolder(arg1:string):Promise<main.folderResult>;
+
 export function GetAllowUploads():Promise<boolean>;
 
 export function GetLocalAddresses():Promise<Array<string>>;

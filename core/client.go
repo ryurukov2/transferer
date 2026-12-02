@@ -110,6 +110,11 @@ func (c *Client) RemoteDir() (string, error) {
 func (c *Client) ListFiles(rel string) ([]FileData, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.listLocked(rel)
+}
+
+// listLocked is ListFiles for callers that hold mu.
+func (c *Client) listLocked(rel string) ([]FileData, error) {
 	payload, err := c.request("GETFILES:"+rel, "FILES:")
 	if err != nil {
 		return nil, err
@@ -130,7 +135,11 @@ func (c *Client) Download(rel, saveDir string, progress ProgressHandler) (string
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	defer c.beginTransfer()()
-	return c.downloadLocked(rel, saveDir, progress)
+	dest := UniquePath(saveDir, path.Base(rel))
+	if err := c.downloadLocked(rel, dest, progress); err != nil {
+		return "", err
+	}
+	return dest, nil
 }
 
 // beginTransfer makes the current connection cancellable and returns a function that ends it.
@@ -147,22 +156,24 @@ func (c *Client) beginTransfer() (end func()) {
 	}
 }
 
-func (c *Client) downloadLocked(rel, saveDir string, progress ProgressHandler) (string, error) {
+// downloadLocked fetches the remote file rel into the new file dest. Callers must hold mu.
+// A partial file is removed on failure.
+func (c *Client) downloadLocked(rel, dest string, progress ProgressHandler) error {
 	sizeStr, err := c.request("REQUEST:"+rel, "SIZE:")
 	if err != nil {
-		return "", err
+		return err
 	}
 	size, err := strconv.ParseInt(sizeStr, 10, 64)
-	if err != nil {
-		return "", fmt.Errorf("invalid file size from server: %q", sizeStr)
+	if err != nil || size < 0 {
+		c.closeLocked() // the stream that follows can't be framed
+		return fmt.Errorf("invalid file size from server: %q", sizeStr)
 	}
 
-	dest := UniquePath(saveDir, path.Base(rel))
-	file, err := os.Create(dest)
+	file, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 	if err != nil {
 		// The server is already streaming; drop the connection so it doesn't desync.
 		c.closeLocked()
-		return "", err
+		return err
 	}
 	defer file.Close()
 
@@ -175,12 +186,12 @@ func (c *Client) downloadLocked(rel, saveDir string, progress ProgressHandler) (
 		os.Remove(dest)
 		c.closeLocked()
 		if c.wasCancelled() {
-			return "", ErrCancelled
+			return ErrCancelled
 		}
-		return "", fmt.Errorf("transfer interrupted: %w", err)
+		return fmt.Errorf("transfer interrupted: %w", err)
 	}
 	progress.OnProgress(size, size)
-	return dest, nil
+	return nil
 }
 
 // CancelTransfer aborts the download or upload in progress by closing its connection.

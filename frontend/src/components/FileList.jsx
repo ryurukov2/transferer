@@ -1,13 +1,14 @@
 import { formatBytes } from "../lib/format.js";
-import { BackIcon, FileIcon, FolderIcon } from "./icons.jsx";
+import { BackIcon, DownloadIcon, FileIcon, FolderIcon } from "./icons.jsx";
 
 /**
  * Lists the entries of one folder by name.
  * - Folders open with a click (onOpenFolder).
  * - Files are selectable when onSelect is given, and open with double-click / Enter (onOpenFile).
+ * - Folders get a download button when onDownloadFolder is given.
  * - parentPath !== null adds a ".." row that navigates up.
  */
-function FileList({ files, parentPath = null, selected, onSelect, onOpenFolder, onOpenFile }) {
+function FileList({ files, parentPath = null, selected, onSelect, onOpenFolder, onOpenFile, onDownloadFolder }) {
   const rows = parentPath !== null ? [{ name: "..", isFolder: true, isParent: true }, ...files] : files;
 
   return (
@@ -43,6 +44,20 @@ function FileList({ files, parentPath = null, selected, onSelect, onOpenFolder, 
               <span className="shrink-0 tabular-nums text-slate-500">
                 {file.isFolder ? "Folder" : formatBytes(file.size)}
               </span>
+            )}
+            {onDownloadFolder && file.isFolder && !file.isParent && (
+              <button
+                type="button"
+                title={`Download the whole ${file.name} folder`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDownloadFolder(file.name);
+                }}
+                onKeyDown={(e) => e.stopPropagation()}
+                className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-700 hover:text-sky-300"
+              >
+                <DownloadIcon className="h-4 w-4" />
+              </button>
             )}
           </li>
         );

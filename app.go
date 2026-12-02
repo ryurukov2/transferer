@@ -127,6 +127,28 @@ func (a *App) DownloadFile(rel string) (string, error) {
 	}))
 }
 
+// folderResult is what DownloadFolder returns to the frontend.
+type folderResult struct {
+	Path    string `json:"path"`
+	Files   int    `json:"files"`
+	Skipped int    `json:"skipped"`
+}
+
+// DownloadFolder saves the remote folder rel, with everything in it, into the save folder.
+// Progress across all its files is emitted as "download-progress" events: {path, done, total}.
+// On cancel, files already completed are kept.
+func (a *App) DownloadFolder(rel string) (folderResult, error) {
+	res, err := a.client.DownloadFolder(rel, a.cfg.SaveDir(), core.ProgressFunc(func(done, total int64) {
+		runtime.EventsEmit(a.ctx, "download-progress", map[string]any{
+			"path": rel, "done": done, "total": total,
+		})
+	}))
+	if err != nil {
+		return folderResult{}, err
+	}
+	return folderResult{res.Path, res.Files, res.Skipped}, nil
+}
+
 // CancelDownload aborts the download or upload in progress, if any.
 func (a *App) CancelDownload() { a.client.CancelTransfer() }
 

@@ -18,6 +18,10 @@ export function DownloadFile(arg1) {
   return window['go']['main']['App']['DownloadFile'](arg1);
 }
 
+export function DownloadFolder(arg1) {
+  return window['go']['main']['App']['DownloadFolder'](arg1);
+}
+
 export function GetAllowUploads() {
   return window['go']['main']['App']['GetAllowUploads']();
 }

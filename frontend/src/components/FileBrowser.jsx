@@ -36,7 +36,7 @@ function Breadcrumbs({ rootLabel, path, onNavigate }) {
  * `browser` comes from useFileBrowser. Files are identified by their full relative path.
  * `placeholder` replaces the list entirely (e.g. "not connected").
  */
-function FileBrowser({ rootLabel, browser, selected, onSelect, onOpenFile, placeholder, className = "" }) {
+function FileBrowser({ rootLabel, browser, selected, onSelect, onOpenFile, onDownloadFolder, placeholder, className = "" }) {
   const { path, files, loading, open, refresh } = browser;
   const [filter, setFilter] = useState("");
 
@@ -62,6 +62,7 @@ function FileBrowser({ rootLabel, browser, selected, onSelect, onOpenFile, place
         onOpenFolder={(name) => open(name === ".." ? parentPath : joinPath(path, name))}
         onSelect={onSelect && ((name) => onSelect(joinPath(path, name)))}
         onOpenFile={onOpenFile && ((name) => onOpenFile(joinPath(path, name)))}
+        onDownloadFolder={onDownloadFolder && ((name) => onDownloadFolder(joinPath(path, name)))}
       />
     );
   };

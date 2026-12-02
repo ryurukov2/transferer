@@ -32,6 +32,7 @@ export const Connect = call("Connect");
 export const GetRemoteDir = call("GetRemoteDir");
 export const ListRemoteFiles = call("ListRemoteFiles");
 export const DownloadFile = call("DownloadFile");
+export const DownloadFolder = call("DownloadFolder");
 export const UploadFile = call("UploadFile");
 export const CancelDownload = call("CancelDownload"); // cancels uploads too
 export const GetSaveDir = call("GetSaveDir");

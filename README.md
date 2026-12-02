@@ -7,7 +7,7 @@ Built with **Go** and **[Wails](https://wails.io)** (a Go backend with a React +
 ## Features
 
 - **Automatic discovery**: clients broadcast on the local network and list every Transferer that's sharing, so there's no IP address to type (you can still enter one by hand).
-- **Browse before you download**: navigate the shared folder's subfolders, see sizes, download single files.
+- **Browse before you download**: navigate the shared folder's subfolders, see sizes, download single files or whole folders.
 - **Uploads (opt-in)**: the sharing computer can tick **Allow uploads** (off by default, remembered) so others can send files into the shared folder.
 - **Progress and cancel** for downloads and uploads; files never overwrite each other (`report.pdf` becomes `report (1).pdf`).
 - **Your folders**: choose which folder to share and where received files go; both are remembered between launches.
@@ -52,7 +52,7 @@ go test ./...    # protocol and path tests
    │  UPLOAD:<size>:<path> ──▶  READY, then <size> raw bytes ──▶ OK:<saved path>
 ```
 
-Any request can be answered with `ERROR:<message>`. Paths are relative to the shared folder; anything leading outside it (`..`, absolute paths, symlinks pointing elsewhere) is refused, and request lines are capped at 64 KiB. Uploads are written to a hidden temp file and renamed into place only when complete (a dropped connection leaves nothing behind), never overwrite an existing file, and are limited to 256 GiB. A server from before uploads existed answers `ERROR:unknown request`, which the client reports as "update Transferer on the server".
+Any request can be answered with `ERROR:<message>`. Paths are relative to the shared folder; anything leading outside it (`..`, absolute paths, symlinks pointing elsewhere) is refused, and request lines are capped at 64 KiB. Uploads are written to a hidden temp file and renamed into place only when complete (a dropped connection leaves nothing behind), never overwrite an existing file, and are limited to 256 GiB. Folder downloads are done by the client alone (it walks the folder with `GETFILES` and fetches each file with `REQUEST`, so they also work with older servers): the tree is recreated under a new local folder (`photos (1)` if `photos` exists), files the server refuses (such as symlinked folders) are skipped and counted, and on cancel the files already completed are kept while the partial one is removed. A server from before uploads existed answers `ERROR:unknown request`, which the client reports as "update Transferer on the server".
 
 Security note: symlinks inside the shared folder that point outside it are no longer served.
 
@@ -74,4 +74,4 @@ The protocol is plain text over a single TCP connection, small enough to impleme
 ## Limitations
 
 - Local network only, and traffic isn't encrypted: use it on networks you trust.
-- Downloads one file at a time; folders aren't transferred as a whole yet.
+- Transfers run one at a time. Folders can be downloaded but not uploaded yet.

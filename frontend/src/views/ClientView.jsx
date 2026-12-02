@@ -4,6 +4,7 @@ import {
   Connect,
   DiscoverServers,
   DownloadFile,
+  DownloadFolder,
   EventsOn,
   GetRemoteDir,
   GetSaveDir,
@@ -182,6 +183,20 @@ function ClientView({ onBack }) {
     }
   };
 
+  const downloadFolder = async (path) => {
+    if (progress) return;
+    setProgress({ verb: "Downloading", path, done: 0, total: 0 });
+    try {
+      const res = await DownloadFolder(path);
+      const skipped = res.skipped ? ` (${res.skipped} skipped)` : "";
+      notify(`Saved ${res.files} ${res.files === 1 ? "file" : "files"} to ${res.path}${skipped}`);
+    } catch (err) {
+      transferFailed("Download", err);
+    } finally {
+      setProgress(null);
+    }
+  };
+
   const upload = async () => {
     if (!connected || progress) return;
     const folder = browser.path;
@@ -249,6 +264,7 @@ function ClientView({ onBack }) {
             selected={selected}
             onSelect={setSelected}
             onOpenFile={download}
+            onDownloadFolder={downloadFolder}
             placeholder={placeholder}
             className="flex-1"
           />
@@ -275,7 +291,7 @@ function ClientView({ onBack }) {
               </div>
             )}
             <p className="text-center text-xs text-slate-500">
-              Click a folder to open it · double-click a file to download it
+              Click a folder to open it · double-click a file to download it · use ↓ on a folder to download all of it
             </p>
           </Panel>
         </div>
