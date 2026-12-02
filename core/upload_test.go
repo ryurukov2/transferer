@@ -88,7 +88,7 @@ func TestUpload(t *testing.T) {
 		t.Errorf("uploaded content = %q", got)
 	}
 	if !rec.has("upload", "sub/a (1).txt") {
-		t.Errorf("no upload activity: %+v", rec.acts)
+		t.Error("no upload activity reported")
 	}
 
 	// Empty files and the shared folder root work too, and the connection stays usable.

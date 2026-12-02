@@ -79,8 +79,8 @@ func (s *Server) receiveFile(conn net.Conn, r *bufio.Reader, arg, client string)
 		return true
 	}
 	saved := path.Join(path.Dir(rel), filepath.Base(dest))
-	fmt.Fprintf(conn, "OK:%s\n", saved)
 	s.report(Activity{Kind: "upload", Client: client, Path: saved, Size: size})
+	fmt.Fprintf(conn, "OK:%s\n", saved)
 	return true
 }
 
