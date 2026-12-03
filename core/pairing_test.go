@@ -2,10 +2,14 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 func pairingServer(t *testing.T, dir string) (*Server, string) {
@@ -92,5 +96,85 @@ func TestPairWithOldServer(t *testing.T) {
 	c := fakeServer(t, "ERROR:unknown request\n")
 	if err := c.Pair("123456"); !errors.Is(err, ErrPairingUnsupported) {
 		t.Errorf("err = %v, want ErrPairingUnsupported", err)
+	}
+}
+
+func TestMain(m *testing.M) {
+	pairFailDelay = func(int) time.Duration { return 0 } // keep wrong-code tests fast
+	logDir = filepath.Join(os.TempDir(), fmt.Sprintf("transferer-test-logs-%d", os.Getpid()))
+	code := m.Run()
+	os.RemoveAll(logDir)
+	os.Exit(code)
+}
+
+func TestPairFailDelay(t *testing.T) {
+	if d := defaultPairFailDelay(1); d != 100*time.Millisecond {
+		t.Errorf("first delay = %v", d)
+	}
+	if d := defaultPairFailDelay(1000); d != 2*time.Second {
+		t.Errorf("delay not capped: %v", d)
+	}
+}
+
+func TestPairingCodeNotLogged(t *testing.T) {
+	srv, code := pairingServer(t, t.TempDir())
+	if err := connectTo(t, srv).Pair(code); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(filepath.Join(logDir, "requests.log"))
+	if strings.Contains(string(data), code) || !strings.Contains(string(data), "PAIR:***") {
+		t.Errorf("requests.log doesn't redact the code:\n%s", data)
+	}
+}
+
+func TestPairingGoesStaleWhenCodeChanges(t *testing.T) {
+	srv, code := pairingServer(t, t.TempDir())
+	c := connectTo(t, srv)
+	if err := c.Pair(code); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetRequirePairing(true) // new code
+	if _, err := c.RemoteDir(); !errors.Is(err, ErrPairingRequired) {
+		t.Errorf("old pairing still accepted: %v", err)
+	}
+	if err := c.Pair(srv.PairingCode()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RemoteDir(); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestPairWhileOffDoesNotCount(t *testing.T) {
+	srv := NewServer(staticDir(t.TempDir()))
+	c := connectTo(t, srv)
+	if err := c.Pair("whatever"); err != nil {
+		t.Fatal(err)
+	}
+	srv.SetRequirePairing(true)
+	if _, err := c.RemoteDir(); !errors.Is(err, ErrPairingRequired) {
+		t.Errorf("PAIR sent while pairing was off still counts: %v", err)
+	}
+}
+
+func TestGlobalPairFailuresRotateCode(t *testing.T) {
+	srv, code := pairingServer(t, t.TempDir())
+	rec := &recorder{}
+	srv.SetActivityHandler(rec)
+	for i := 0; i < maxPairFailures; i++ {
+		c := connectTo(t, srv) // a fresh connection each time dodges the per-connection limit
+		if err := c.Pair("bad"); err == nil {
+			t.Fatal("wrong code accepted")
+		}
+		c.Close()
+	}
+	if srv.PairingCode() == code {
+		t.Error("code not changed after many failures")
+	}
+	if !rec.has("pairing-code", "") {
+		t.Error("code change not reported")
+	}
+	if err := connectTo(t, srv).Pair(code); err == nil {
+		t.Error("old code still accepted")
 	}
 }

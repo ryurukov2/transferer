@@ -35,6 +35,8 @@ type Server struct {
 	allowUploads bool
 	pairingCode  string // "" when pairing isn't required
 	requirePair  bool
+	pairGen      uint64     // bumped whenever the code changes; older pairings stop counting
+	pairFailures int        // wrong codes since the code last changed, across connections
 	uploadMu     sync.Mutex // serialises picking a free name and renaming into it
 	udp          *net.UDPConn
 	tcp          net.Listener
@@ -86,9 +88,7 @@ func (s *Server) Start() error {
 	if s.tcp != nil {
 		return nil
 	}
-	if s.requirePair {
-		s.pairingCode = newPairingCode()
-	}
+	s.resetPairingLocked()
 
 	tcp, err := net.Listen("tcp", fmt.Sprintf(":%d", TCPPort))
 	if err != nil {
@@ -147,7 +147,7 @@ func (s *Server) serveTCP(listener net.Listener) {
 
 // Activity describes something a client did, for display in the UI.
 type Activity struct {
-	Kind   string `json:"kind"` // "connected", "disconnected", "download" or "upload"
+	Kind   string `json:"kind"` // "connected", "disconnected", "download", "upload" or "pairing-code" (the code changed)
 	Client string `json:"client"`
 	Path   string `json:"path,omitempty"`
 	Size   int64  `json:"size,omitempty"`
@@ -169,7 +169,8 @@ func (s *Server) handleConn(conn net.Conn) {
 	defer conn.Close()
 
 	reader := bufio.NewReaderSize(conn, maxRequestLine)
-	paired, attempts := false, 0
+	var pairedGen uint64 // 0: not paired (generations start at 1)
+	attempts := 0
 	for {
 		line, err := reader.ReadSlice('\n')
 		if err == bufio.ErrBufferFull {
@@ -180,16 +181,15 @@ func (s *Server) handleConn(conn net.Conn) {
 			return
 		}
 		msg := strings.TrimRight(string(line), messageDelim)
-		writeLog("requests.log", fmt.Sprintf("%s: %s", client, msg))
-
 		cmd, arg, _ := strings.Cut(msg, ":")
+		writeLog("requests.log", fmt.Sprintf("%s: %s", client, redact(cmd, msg)))
 		if cmd == "PAIR" {
-			if !s.pair(conn, arg, &paired, &attempts) {
+			if !s.pair(conn, arg, &pairedGen, &attempts) {
 				return
 			}
 			continue
 		}
-		if !paired && s.PairingCode() != "" {
+		if !s.pairedFor(pairedGen) {
 			sendError(conn, errPairingRequiredMsg)
 			continue
 		}
@@ -261,6 +261,14 @@ func (s *Server) sendFile(conn net.Conn, rel string) (int64, bool) {
 		return 0, false
 	}
 	return info.Size(), true
+}
+
+// redact hides secrets (pairing codes) before a request is logged.
+func redact(cmd, msg string) string {
+	if cmd == "PAIR" {
+		return "PAIR:***"
+	}
+	return msg
 }
 
 func sendError(conn net.Conn, msg string) {

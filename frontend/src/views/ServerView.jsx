@@ -36,7 +36,7 @@ function useServerActivity() {
             return n > 0 ? { ...rest, [act.client]: n } : rest;
           });
         }
-        if (act.kind !== "disconnected") {
+        if (act.kind !== "disconnected" && act.kind !== "pairing-code") {
           setEvents((e) => [{ ...act, at: new Date() }, ...e].slice(0, MAX_ACTIVITY));
         }
       }),
@@ -106,6 +106,13 @@ function ServerView({ onBack }) {
     GetRequirePairing().then(setRequirePairingState);
     GetPairingCode().then(setPairingCode);
     browser.open("");
+    // Too many wrong codes make the server switch to a new one.
+    return EventsOn("server-activity", (act) => {
+      if (act.kind === "pairing-code") {
+        GetPairingCode().then(setPairingCode);
+        notify("Too many wrong pairing codes: a new code was generated", { type: "error" });
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
