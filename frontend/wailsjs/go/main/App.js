@@ -30,8 +30,16 @@ export function GetLocalAddresses() {
   return window['go']['main']['App']['GetLocalAddresses']();
 }
 
+export function GetPairingCode() {
+  return window['go']['main']['App']['GetPairingCode']();
+}
+
 export function GetRemoteDir() {
   return window['go']['main']['App']['GetRemoteDir']();
+}
+
+export function GetRequirePairing() {
+  return window['go']['main']['App']['GetRequirePairing']();
 }
 
 export function GetSaveDir() {
@@ -58,6 +66,10 @@ export function OpenSharedDir() {
   return window['go']['main']['App']['OpenSharedDir']();
 }
 
+export function Pair(arg1) {
+  return window['go']['main']['App']['Pair'](arg1);
+}
+
 export function SelectSaveDir() {
   return window['go']['main']['App']['SelectSaveDir']();
 }
@@ -68,6 +80,10 @@ export function SelectSharedDir() {
 
 export function SetAllowUploads(arg1) {
   return window['go']['main']['App']['SetAllowUploads'](arg1);
+}
+
+export function SetRequirePairing(arg1) {
+  return window['go']['main']['App']['SetRequirePairing'](arg1);
 }
 
 export function StartServer() {

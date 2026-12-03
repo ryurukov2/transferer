@@ -20,6 +20,8 @@ type configData struct {
 	SaveDir   string `json:"saveDir"`
 	// AllowUploads lets clients send files into the shared folder (off unless enabled).
 	AllowUploads bool `json:"allowUploads"`
+	// RequirePairing makes clients enter a code shown on the server (off unless enabled).
+	RequirePairing bool `json:"requirePairing"`
 }
 
 // LoadConfig reads the config from the user config dir, defaulting both folders
@@ -83,6 +85,19 @@ func (c *Config) AllowUploads() bool {
 func (c *Config) SetAllowUploads(on bool) error {
 	c.mu.Lock()
 	c.data.AllowUploads = on
+	c.mu.Unlock()
+	return c.save()
+}
+
+func (c *Config) RequirePairing() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.data.RequirePairing
+}
+
+func (c *Config) SetRequirePairing(on bool) error {
+	c.mu.Lock()
+	c.data.RequirePairing = on
 	c.mu.Unlock()
 	return c.save()
 }

@@ -16,7 +16,11 @@ export function GetAllowUploads():Promise<boolean>;
 
 export function GetLocalAddresses():Promise<Array<string>>;
 
+export function GetPairingCode():Promise<string>;
+
 export function GetRemoteDir():Promise<string>;
+
+export function GetRequirePairing():Promise<boolean>;
 
 export function GetSaveDir():Promise<string>;
 
@@ -30,11 +34,15 @@ export function OpenSaveDir():Promise<void>;
 
 export function OpenSharedDir():Promise<void>;
 
+export function Pair(arg1:string):Promise<void>;
+
 export function SelectSaveDir():Promise<string>;
 
 export function SelectSharedDir():Promise<string>;
 
 export function SetAllowUploads(arg1:boolean):Promise<void>;
+
+export function SetRequirePairing(arg1:boolean):Promise<void>;
 
 export function StartServer():Promise<void>;
 

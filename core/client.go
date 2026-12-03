@@ -91,6 +91,9 @@ func (c *Client) readReply(wantPrefix string) (string, error) {
 	line = strings.TrimRight(line, messageDelim)
 
 	if msg, ok := strings.CutPrefix(line, "ERROR:"); ok {
+		if msg == errPairingRequiredMsg {
+			return "", ErrPairingRequired
+		}
 		return "", errors.New(msg)
 	}
 	payload, ok := strings.CutPrefix(line, wantPrefix)

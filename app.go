@@ -38,6 +38,7 @@ func NewApp() *App {
 	cfg := core.LoadConfig()
 	server := core.NewServer(cfg)
 	server.SetAllowUploads(cfg.AllowUploads())
+	server.SetRequirePairing(cfg.RequirePairing())
 	return &App{
 		cfg:    cfg,
 		server: server,
@@ -104,11 +105,26 @@ func (a *App) SetAllowUploads(on bool) error {
 	return a.cfg.SetAllowUploads(on)
 }
 
+func (a *App) GetRequirePairing() bool { return a.cfg.RequirePairing() }
+
+// SetRequirePairing turns the pairing code on or off; the choice is remembered.
+func (a *App) SetRequirePairing(on bool) error {
+	a.server.SetRequirePairing(on)
+	return a.cfg.SetRequirePairing(on)
+}
+
+// GetPairingCode returns the code clients must enter, or "" when pairing is off.
+// A new code is generated every time sharing starts.
+func (a *App) GetPairingCode() string { return a.server.PairingCode() }
+
 // ---- Client mode ----
 
 func (a *App) DiscoverServers() ([]string, error) { return core.DiscoverServers(2 * time.Second) }
 
 func (a *App) Connect(addr string) error { return a.client.Connect(addr) }
+
+// Pair sends the server's pairing code; needed when a request fails with "pairing required".
+func (a *App) Pair(code string) error { return a.client.Pair(code) }
 
 func (a *App) GetRemoteDir() (string, error) { return a.client.RemoteDir() }
 

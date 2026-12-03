@@ -22,6 +22,8 @@ import (
 //	REQUEST:<path>    -> "SIZE:<bytes>\n" followed by the raw file contents
 //	UPLOAD:<size>:<path> -> "READY\n"; the client then sends exactly <size> raw bytes and
 //	                     the server answers "OK:<saved path>\n" (never overwrites)
+//	PAIR:<code>       -> "OK\n"; required before anything else when the server needs a
+//	                     pairing code (other requests get "ERROR:pairing required\n")
 //
 // Any request may instead be answered with "ERROR:<message>\n". Lines longer than
 // maxRequestLine are answered with an error and the connection is closed.
@@ -31,6 +33,8 @@ type Server struct {
 	mu           sync.Mutex
 	activity     ActivityHandler
 	allowUploads bool
+	pairingCode  string // "" when pairing isn't required
+	requirePair  bool
 	uploadMu     sync.Mutex // serialises picking a free name and renaming into it
 	udp          *net.UDPConn
 	tcp          net.Listener
@@ -75,11 +79,15 @@ func (s *Server) AllowUploads() bool {
 }
 
 // Start listens on TCPPort and answers discovery on UDPPort. Starting a running server does nothing.
+// If pairing is required, a fresh pairing code is generated.
 func (s *Server) Start() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.tcp != nil {
 		return nil
+	}
+	if s.requirePair {
+		s.pairingCode = newPairingCode()
 	}
 
 	tcp, err := net.Listen("tcp", fmt.Sprintf(":%d", TCPPort))
@@ -161,6 +169,7 @@ func (s *Server) handleConn(conn net.Conn) {
 	defer conn.Close()
 
 	reader := bufio.NewReaderSize(conn, maxRequestLine)
+	paired, attempts := false, 0
 	for {
 		line, err := reader.ReadSlice('\n')
 		if err == bufio.ErrBufferFull {
@@ -174,6 +183,16 @@ func (s *Server) handleConn(conn net.Conn) {
 		writeLog("requests.log", fmt.Sprintf("%s: %s", client, msg))
 
 		cmd, arg, _ := strings.Cut(msg, ":")
+		if cmd == "PAIR" {
+			if !s.pair(conn, arg, &paired, &attempts) {
+				return
+			}
+			continue
+		}
+		if !paired && s.PairingCode() != "" {
+			sendError(conn, errPairingRequiredMsg)
+			continue
+		}
 		switch cmd {
 		case "GETDIR":
 			fmt.Fprintf(conn, "DIR:%s\n", s.dirs.SharedDir())

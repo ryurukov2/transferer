@@ -25,10 +25,14 @@ export const OpenSharedDir = call("OpenSharedDir");
 export const SelectSharedDir = call("SelectSharedDir");
 export const GetAllowUploads = call("GetAllowUploads");
 export const SetAllowUploads = call("SetAllowUploads");
+export const GetRequirePairing = call("GetRequirePairing");
+export const SetRequirePairing = call("SetRequirePairing");
+export const GetPairingCode = call("GetPairingCode");
 
 // Client mode
 export const DiscoverServers = call("DiscoverServers");
 export const Connect = call("Connect");
+export const Pair = call("Pair");
 export const GetRemoteDir = call("GetRemoteDir");
 export const ListRemoteFiles = call("ListRemoteFiles");
 export const DownloadFile = call("DownloadFile");
@@ -38,6 +42,9 @@ export const CancelDownload = call("CancelDownload"); // cancels uploads too
 export const GetSaveDir = call("GetSaveDir");
 export const OpenSaveDir = call("OpenSaveDir");
 export const SelectSaveDir = call("SelectSaveDir");
+
+// Error message the backend uses when the server wants a pairing code first.
+export const PAIRING_REQUIRED = "pairing required";
 
 // Subscribes to a backend event ("server-activity", "download-progress", "upload-progress") and returns
 // an unsubscribe function. Outside Wails it warns once and returns a no-op, so a

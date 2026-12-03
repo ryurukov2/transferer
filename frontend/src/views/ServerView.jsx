@@ -3,11 +3,14 @@ import {
   EventsOn,
   GetAllowUploads,
   GetLocalAddresses,
+  GetPairingCode,
+  GetRequirePairing,
   GetSharedDir,
   ListSharedFiles,
   OpenSharedDir,
   SelectSharedDir,
   SetAllowUploads,
+  SetRequirePairing,
 } from "../lib/api.js";
 import FileBrowser from "../components/FileBrowser.jsx";
 import { DownloadIcon, UploadIcon, UserIcon } from "../components/icons.jsx";
@@ -91,6 +94,8 @@ function ServerView({ onBack }) {
   const [addresses, setAddresses] = useState([]);
   const [sharedDir, setSharedDir] = useState("");
   const [allowUploads, setAllowUploadsState] = useState(false);
+  const [requirePairing, setRequirePairingState] = useState(false);
+  const [pairingCode, setPairingCode] = useState("");
   const browser = useFileBrowser(ListSharedFiles);
   const { clients, events } = useServerActivity();
 
@@ -98,6 +103,8 @@ function ServerView({ onBack }) {
     GetLocalAddresses().then((a) => setAddresses(a ?? []));
     GetSharedDir().then(setSharedDir);
     GetAllowUploads().then(setAllowUploadsState);
+    GetRequirePairing().then(setRequirePairingState);
+    GetPairingCode().then(setPairingCode);
     browser.open("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -118,6 +125,16 @@ function ServerView({ onBack }) {
     try {
       await SetAllowUploads(on);
       setAllowUploadsState(on);
+    } catch (err) {
+      notify(errorMessage(err), { type: "error" });
+    }
+  };
+
+  const togglePairing = async (on) => {
+    try {
+      await SetRequirePairing(on);
+      setRequirePairingState(on);
+      setPairingCode(await GetPairingCode());
     } catch (err) {
       notify(errorMessage(err), { type: "error" });
     }
@@ -157,6 +174,21 @@ function ServerView({ onBack }) {
                 checked={allowUploads}
                 onChange={toggleUploads}
               />
+              <div className="mt-3 flex items-center gap-4">
+                <div className="min-w-0 flex-1">
+                  <Toggle
+                    label="Require pairing code"
+                    hint="Computers must enter the code shown here before they can browse (a new code each time you start sharing)"
+                    checked={requirePairing}
+                    onChange={togglePairing}
+                  />
+                </div>
+                {requirePairing && pairingCode && (
+                  <span className="shrink-0 rounded-lg bg-slate-800 px-3 py-1.5 font-mono text-xl tracking-[0.3em] text-white" title="Pairing code">
+                    {pairingCode}
+                  </span>
+                )}
+              </div>
             </div>
           </Panel>
           <FileBrowser rootLabel="Shared folder" browser={browser} className="flex-1" />

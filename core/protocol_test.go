@@ -174,6 +174,7 @@ func TestDiscoveryReply(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := NewServer(staticDir(""))
+	srv.SetRequirePairing(true) // must not change the reply
 	go srv.serveDiscovery(conn)
 	defer conn.Close()
 
@@ -189,6 +190,10 @@ func TestDiscoveryReply(t *testing.T) {
 	n, err := client.Read(buf)
 	if err != nil {
 		t.Fatal(err)
+	}
+	// The reply format is frozen: v0.1.0 clients append everything after the prefix to the IP.
+	if string(buf[:n]) != "FILE_SERVER_RESPONSE::8888" {
+		t.Errorf("discovery reply changed: %q", buf[:n])
 	}
 	addr, ok := parseDiscoveryReply(net.IPv4(10, 0, 0, 5), string(buf[:n]))
 	if !ok || addr != "10.0.0.5:8888" {

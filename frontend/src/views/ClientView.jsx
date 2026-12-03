@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CancelDownload,
   Connect,
@@ -10,6 +10,8 @@ import {
   GetSaveDir,
   ListRemoteFiles,
   OpenSaveDir,
+  PAIRING_REQUIRED,
+  Pair,
   SelectSaveDir,
   UploadFile,
 } from "../lib/api.js";
@@ -109,6 +111,47 @@ function TransferProgress({ verb, path, done, total, onCancel }) {
   );
 }
 
+function PairingPrompt({ addr, onPair, onCancel }) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await onPair(code.trim());
+    } finally {
+      setBusy(false);
+      setCode("");
+    }
+  };
+  return (
+    <EmptyState icon={<ServerIcon className="h-10 w-10" />} title="Pairing code needed">
+      <form onSubmit={submit} className="mt-2 flex flex-col items-center gap-3">
+        <span>
+          <span className="font-mono">{addr}</span> asks for the code shown on its sharing screen.
+        </span>
+        <input
+          autoFocus
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          inputMode="numeric"
+          maxLength={6}
+          placeholder="000000"
+          className="w-40 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-center font-mono text-xl tracking-[0.3em] text-slate-100 placeholder:text-slate-700 focus:border-sky-500 focus:outline-none"
+        />
+        <div className="flex gap-2">
+          <Button type="submit" variant="primary" disabled={busy || code.trim() === ""}>
+            Pair
+          </Button>
+          <Button type="button" variant="ghost" onClick={onCancel}>
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </EmptyState>
+  );
+}
+
 function ClientView({ onBack }) {
   const notify = useToast();
   const [servers, setServers] = useState([]);
@@ -119,6 +162,8 @@ function ClientView({ onBack }) {
   const [selected, setSelected] = useState(null); // relative path of the selected file
   const [saveDir, setSaveDir] = useState("");
   const [progress, setProgress] = useState(null);
+  const [pairing, setPairing] = useState(null); // {addr, folder} while asking for a code
+  const pairCodes = useRef({}); // addr -> accepted code, reused when reconnecting
   const browser = useFileBrowser(ListRemoteFiles);
   const { open: openFolder, reset: resetBrowser } = browser;
 
@@ -126,21 +171,49 @@ function ClientView({ onBack }) {
     async (addr, folder = "") => {
       setConnecting(addr);
       setSelected(null);
+      setPairing(null);
       try {
         await Connect(addr);
-        setConnected(addr);
+        if (pairCodes.current[addr]) await Pair(pairCodes.current[addr]).catch(() => {});
         setRemoteDir(await GetRemoteDir());
+        setConnected(addr);
         await openFolder(folder);
       } catch (err) {
         setConnected(null);
         resetBrowser();
-        notify(errorMessage(err), { type: "error" });
+        if (errorMessage(err) === PAIRING_REQUIRED) {
+          delete pairCodes.current[addr];
+          setPairing({ addr, folder });
+        } else {
+          notify(errorMessage(err), { type: "error" });
+        }
       } finally {
         setConnecting(null);
       }
     },
     [openFolder, resetBrowser, notify]
   );
+
+  const pair = async (code) => {
+    const { addr, folder } = pairing;
+    try {
+      await Pair(code);
+    } catch (err) {
+      notify(errorMessage(err), { type: "error" });
+      // After too many wrong codes the server hangs up; start over with a fresh connection.
+      if (errorMessage(err).startsWith("too many")) connect(addr, folder);
+      return;
+    }
+    pairCodes.current[addr] = code;
+    setPairing(null);
+    try {
+      setRemoteDir(await GetRemoteDir());
+      setConnected(addr);
+      await openFolder(folder);
+    } catch (err) {
+      notify(errorMessage(err), { type: "error" });
+    }
+  };
 
   const scan = useCallback(async () => {
     setScanning(true);
@@ -233,7 +306,9 @@ function ClientView({ onBack }) {
 
   const openSaveDir = () => OpenSaveDir().catch((err) => notify(errorMessage(err), { type: "error" }));
 
-  const placeholder = !connected && (
+  const placeholder = pairing ? (
+    <PairingPrompt addr={pairing.addr} onPair={pair} onCancel={() => setPairing(null)} />
+  ) : !connected && (
     <EmptyState icon={<ServerIcon className="h-10 w-10" />} title={connecting ? "Connecting…" : "Not connected"}>
       {!connecting && "Pick a computer from the list on the left to see what it's sharing."}
     </EmptyState>
