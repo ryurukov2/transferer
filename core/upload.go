@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -26,7 +28,7 @@ func (s *Server) receiveFile(conn net.Conn, r *bufio.Reader, idle *idleReader, a
 	}
 	sizeStr, rel, _ := strings.Cut(arg, ":")
 	size, err := strconv.ParseInt(sizeStr, 10, 64)
-	if err != nil || size < 0 {
+	if err != nil || size < 0 || !allDigits(sizeStr) {
 		sendError(conn, "invalid upload size")
 		return true
 	}
@@ -35,8 +37,7 @@ func (s *Server) receiveFile(conn net.Conn, r *bufio.Reader, idle *idleReader, a
 		return true
 	}
 	name := path.Base(rel)
-	local := filepath.FromSlash(name)
-	if rel == "" || strings.HasPrefix(name, ".") || filepath.Base(local) != local || !filepath.IsLocal(local) {
+	if rel == "" || !validUploadName(name, runtime.GOOS) {
 		sendError(conn, "invalid file name")
 		return true
 	}
@@ -72,10 +73,7 @@ func (s *Server) receiveFile(conn net.Conn, r *bufio.Reader, idle *idleReader, a
 		return false
 	}
 
-	s.uploadMu.Lock()
-	dest := UniquePath(dir, name)
-	err = os.Rename(tmp.Name(), dest)
-	s.uploadMu.Unlock()
+	dest, err := placeFile(tmp.Name(), dir, name)
 	if err != nil {
 		sendError(conn, "cannot save file")
 		return true
@@ -84,6 +82,72 @@ func (s *Server) receiveFile(conn net.Conn, r *bufio.Reader, idle *idleReader, a
 	s.report(Activity{Kind: "upload", Client: client, Path: saved, Size: size})
 	fmt.Fprintf(conn, "OK:%s\n", saved)
 	return true
+}
+
+// linkFile is os.Link, replaceable in tests to simulate filesystems without hard links.
+var linkFile = os.Link
+
+// placeFile moves the finished temp file into dir under name, or "name (1)" etc., without ever
+// replacing a file, even one created at the same moment by someone else: a hard link fails if
+// the target exists. Where hard links aren't supported (some Windows/FAT filesystems) it
+// claims the name with an exclusively created placeholder and renames over that instead.
+func placeFile(tmp, dir, name string) (string, error) {
+	for i := 0; ; i++ {
+		dest := candidatePath(dir, name, i)
+		err := linkFile(tmp, dest)
+		if err == nil {
+			os.Remove(tmp)
+			return dest, nil
+		}
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		f.Close()
+		if err := os.Rename(tmp, dest); err != nil {
+			os.Remove(dest)
+			return "", err
+		}
+		return dest, nil
+	}
+}
+
+// validUploadName reports whether name is acceptable as a new file in the shared folder on goos:
+// a single visible path element, and on Windows free of characters and endings it can't store.
+func validUploadName(name, goos string) bool {
+	if name == "" || strings.HasPrefix(name, ".") || strings.Contains(name, "/") {
+		return false
+	}
+	local := filepath.FromSlash(name)
+	if filepath.Base(local) != local || !filepath.IsLocal(local) {
+		return false
+	}
+	if goos == "windows" {
+		if strings.ContainsAny(name, `\:*?"<>|`) || strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+			return false
+		}
+		for _, r := range name {
+			if r < 32 {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func allDigits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 // failWriter remembers the first write error, to tell disk errors apart from network ones.

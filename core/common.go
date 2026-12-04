@@ -85,15 +85,21 @@ func ResolveInside(root, rel string) (string, error) {
 // UniquePath returns a path in dir for name that doesn't exist yet,
 // turning "report.pdf" into "report (1).pdf", "report (2).pdf", ...
 func UniquePath(dir, name string) string {
-	path := filepath.Join(dir, name)
-	ext := filepath.Ext(name)
-	base := strings.TrimSuffix(name, ext)
-	for i := 1; ; i++ {
+	for i := 0; ; i++ {
+		path := candidatePath(dir, name, i)
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			return path
 		}
-		path = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, i, ext))
 	}
+}
+
+// candidatePath returns the i-th name UniquePath tries: "report.pdf", "report (1).pdf", ...
+func candidatePath(dir, name string, i int) string {
+	if i == 0 {
+		return filepath.Join(dir, name)
+	}
+	ext := filepath.Ext(name)
+	return filepath.Join(dir, fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(name, ext), i, ext))
 }
 
 var (

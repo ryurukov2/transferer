@@ -36,9 +36,8 @@ type Server struct {
 	allowUploads bool
 	pairingCode  string // "" when pairing isn't required
 	requirePair  bool
-	pairGen      uint64     // bumped whenever the code changes; older pairings stop counting
-	pairFailures int        // wrong codes since the code last changed, across connections
-	uploadMu     sync.Mutex // serialises picking a free name and renaming into it
+	pairGen      uint64 // bumped whenever the code changes; older pairings stop counting
+	pairFailures int    // wrong codes since the code last changed, across connections
 	udp          *net.UDPConn
 	tcp          net.Listener
 	conns        map[net.Conn]struct{} // open client connections, closed by Stop

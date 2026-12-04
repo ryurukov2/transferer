@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -168,4 +169,69 @@ func waitFor(t *testing.T, cond func() bool) {
 		}
 	}
 	t.Error("condition not met in time")
+}
+
+func TestPlaceFileNeverOverwrites(t *testing.T) {
+	for _, links := range []bool{true, false} {
+		dir := t.TempDir()
+		mkfile(t, filepath.Join(dir, "a.txt"), "first")
+		mkfile(t, filepath.Join(dir, "a (1).txt"), "second")
+		tmp := filepath.Join(dir, ".upload.part")
+		mkfile(t, tmp, "new")
+		if !links {
+			linkFile = func(string, string) error { return errors.New("links not supported") }
+		}
+		dest, err := placeFile(tmp, dir, "a.txt")
+		linkFile = os.Link
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Base(dest) != "a (2).txt" {
+			t.Errorf("links=%v: placed at %s", links, dest)
+		}
+		for name, want := range map[string]string{"a.txt": "first", "a (1).txt": "second", "a (2).txt": "new"} {
+			if got, _ := os.ReadFile(filepath.Join(dir, name)); string(got) != want {
+				t.Errorf("links=%v: %s = %q, want %q", links, name, got, want)
+			}
+		}
+		if _, err := os.Stat(tmp); err == nil {
+			t.Errorf("links=%v: temp file left behind", links)
+		}
+	}
+}
+
+func TestValidUploadName(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		linux, windows bool
+	}{
+		{"report.pdf", true, true},
+		{"my file (1).txt", true, true},
+		{".hidden", false, false},
+		{"..", false, false},
+		{"a/b", false, false},
+		{"", false, false},
+		{`a\b`, true, false},
+		{"a:b", true, false},
+		{"trailing.", true, false},
+		{"trailing ", true, false},
+		{"what?.txt", true, false},
+		{"tab\tname", true, false},
+	} {
+		if got := validUploadName(tc.name, "linux"); got != tc.linux && runtime.GOOS != "windows" {
+			t.Errorf("linux: validUploadName(%q) = %v", tc.name, got)
+		}
+		if got := validUploadName(tc.name, "windows"); got != tc.windows {
+			t.Errorf("windows: validUploadName(%q) = %v", tc.name, got)
+		}
+	}
+}
+
+func TestUploadSizeMustBeDigits(t *testing.T) {
+	conn, r := rawConnTo(t, uploadServer(t.TempDir(), true))
+	for _, req := range []string{"UPLOAD:+1:a.txt", "UPLOAD: 1:a.txt", "UPLOAD:0x1:a.txt", "UPLOAD::a.txt"} {
+		if got := roundTrip(t, conn, r, req+"\r\n"); got != "ERROR:invalid upload size" {
+			t.Errorf("%s -> %q", req, got)
+		}
+	}
 }
