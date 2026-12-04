@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Server answers discovery broadcasts over UDP and serves the shared folder over TCP.
@@ -40,6 +41,9 @@ type Server struct {
 	uploadMu     sync.Mutex // serialises picking a free name and renaming into it
 	udp          *net.UDPConn
 	tcp          net.Listener
+	conns        map[net.Conn]struct{} // open client connections, closed by Stop
+
+	commandIdle, uploadIdle time.Duration // see commandIdleTimeout; tests shorten them
 }
 
 // maxRequestLine caps a request line so a client can't make the server buffer without limit.
@@ -57,7 +61,7 @@ type ActivityHandler interface {
 
 // NewServer returns a stopped server sharing dirs.SharedDir().
 func NewServer(dirs DirProvider) *Server {
-	return &Server{dirs: dirs}
+	return &Server{dirs: dirs, commandIdle: commandIdleTimeout, uploadIdle: uploadIdleTimeout}
 }
 
 // SetActivityHandler sets (or, with nil, clears) the handler for client activity.
@@ -107,10 +111,13 @@ func (s *Server) Start() error {
 	return nil
 }
 
-// Stop closes both listeners; open connections finish their current request.
+// Stop closes both listeners and every open client connection.
 func (s *Server) Stop() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	for c := range s.conns {
+		c.Close() // also aborts uploads in progress; their temp files are removed
+	}
 	if s.tcp != nil {
 		s.tcp.Close()
 		s.tcp = nil
@@ -167,8 +174,11 @@ func (s *Server) handleConn(conn net.Conn) {
 	s.report(Activity{Kind: "connected", Client: client})
 	defer s.report(Activity{Kind: "disconnected", Client: client})
 	defer conn.Close()
+	s.track(conn, true)
+	defer s.track(conn, false)
 
-	reader := bufio.NewReaderSize(conn, maxRequestLine)
+	idle := &idleReader{conn: conn, timeout: s.commandIdle}
+	reader := bufio.NewReaderSize(idle, maxRequestLine)
 	var pairedGen uint64 // 0: not paired (generations start at 1)
 	attempts := 0
 	for {
@@ -203,7 +213,7 @@ func (s *Server) handleConn(conn net.Conn) {
 				s.report(Activity{Kind: "download", Client: client, Path: arg, Size: size})
 			}
 		case "UPLOAD":
-			if !s.receiveFile(conn, reader, arg, client) {
+			if !s.receiveFile(conn, reader, idle, arg, client) {
 				return
 			}
 		default:
@@ -261,6 +271,38 @@ func (s *Server) sendFile(conn net.Conn, rel string) (int64, bool) {
 		return 0, false
 	}
 	return info.Size(), true
+}
+
+// Idle limits: how long a client may stay silent between requests, and in the middle of an
+// upload, before the server hangs up.
+const (
+	commandIdleTimeout = 10 * time.Minute
+	uploadIdleTimeout  = 60 * time.Second
+)
+
+// idleReader pushes the read deadline forward before every read, so a connection is only
+// dropped when it sends nothing for timeout (slow but steady clients are fine).
+type idleReader struct {
+	conn    net.Conn
+	timeout time.Duration
+}
+
+func (r *idleReader) Read(b []byte) (int, error) {
+	r.conn.SetReadDeadline(time.Now().Add(r.timeout))
+	return r.conn.Read(b)
+}
+
+func (s *Server) track(conn net.Conn, open bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !open {
+		delete(s.conns, conn)
+		return
+	}
+	if s.conns == nil {
+		s.conns = map[net.Conn]struct{}{}
+	}
+	s.conns[conn] = struct{}{}
 }
 
 // redact hides secrets (pairing codes) before a request is logged.

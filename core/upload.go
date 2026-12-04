@@ -19,7 +19,7 @@ const MaxUploadSize int64 = 256 << 30
 
 // receiveFile handles "UPLOAD:<size>:<path>". It reports whether the connection is still
 // in sync; after a failure in the middle of the file body it isn't, and must be closed.
-func (s *Server) receiveFile(conn net.Conn, r *bufio.Reader, arg, client string) bool {
+func (s *Server) receiveFile(conn net.Conn, r *bufio.Reader, idle *idleReader, arg, client string) bool {
 	if !s.AllowUploads() {
 		sendError(conn, "uploads are turned off on this server")
 		return true
@@ -56,6 +56,8 @@ func (s *Server) receiveFile(conn net.Conn, r *bufio.Reader, arg, client string)
 	defer os.Remove(tmp.Name()) // no-op once renamed
 	io.WriteString(conn, "READY\n")
 
+	idle.timeout = s.uploadIdle
+	defer func() { idle.timeout = s.commandIdle }()
 	fw := &failWriter{w: tmp}
 	_, err = io.CopyN(fw, r, size)
 	if cerr := tmp.Close(); err == nil && cerr != nil {
