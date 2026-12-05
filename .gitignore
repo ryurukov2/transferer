@@ -7,3 +7,10 @@ todo.*
 todo
 
 logs/
+# Android build outputs (rebuilt by scripts/build-android.sh)
+frontend/android/app/libs/
+frontend/android/app/build/
+frontend/android/build/
+frontend/android/.gradle/
+*.apk
+*.aar
