@@ -27,25 +27,35 @@ type configData struct {
 // LoadConfig reads the config from the user config dir, defaulting both folders
 // to the home folder (or ~/Downloads for saving, if it exists).
 func LoadConfig() *Config {
-	c := &Config{}
+	path := ""
 	if dir, err := os.UserConfigDir(); err == nil {
-		c.path = filepath.Join(dir, "transferer", "config.json")
-		if data, err := os.ReadFile(c.path); err == nil {
+		path = filepath.Join(dir, "transferer", "config.json")
+	}
+	home, _ := os.UserHomeDir()
+	saveDir := home
+	if downloads := filepath.Join(home, "Downloads"); isDir(downloads) {
+		saveDir = downloads
+	}
+	return LoadConfigAt(path, home, saveDir)
+}
+
+// LoadConfigAt reads the config stored at path ("" keeps it in memory only), using
+// sharedDir and saveDir for folders that aren't set yet. Mobile builds use it because
+// they have no user config dir.
+func LoadConfigAt(path, sharedDir, saveDir string) *Config {
+	c := &Config{path: path}
+	if path != "" {
+		if data, err := os.ReadFile(path); err == nil {
 			if err := json.Unmarshal(data, &c.data); err != nil {
-				log.Printf("ignoring invalid config %s: %v", c.path, err)
+				log.Printf("ignoring invalid config %s: %v", path, err)
 			}
 		}
 	}
-
-	home, _ := os.UserHomeDir()
 	if c.data.SharedDir == "" {
-		c.data.SharedDir = home
+		c.data.SharedDir = sharedDir
 	}
 	if c.data.SaveDir == "" {
-		c.data.SaveDir = home
-		if downloads := filepath.Join(home, "Downloads"); isDir(downloads) {
-			c.data.SaveDir = downloads
-		}
+		c.data.SaveDir = saveDir
 	}
 	return c
 }
@@ -122,3 +132,6 @@ func isDir(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.IsDir()
 }
+
+// Path is the file the config is saved to ("" when it lives in memory only).
+func (c *Config) Path() string { return c.path }

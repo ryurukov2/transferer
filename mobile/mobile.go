@@ -1,0 +1,231 @@
+// Package mobile wraps core for gomobile (gomobile bind -target=android ./mobile).
+//
+// gomobile only binds simple types, so the Android plugin talks to Go through a single
+// entry point: Call(method, argsJSON) returns a JSON result. Events (progress, server
+// activity) go to a Listener as (name, JSON) pairs. The method names match the exported
+// functions of frontend/src/lib/api.js, which keeps the native plugin a thin forwarder.
+package mobile
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"transferer/core"
+)
+
+// Listener receives events; data is a JSON object.
+type Listener interface {
+	OnEvent(name, data string)
+}
+
+// App holds the server, the client and the settings of one Android app instance.
+type App struct {
+	cfg      *core.Config
+	server   *core.Server
+	client   *core.Client
+	listener Listener
+	stageDir string // where picked files are assembled before uploading
+}
+
+// New creates the app. configPath is the settings file, defaultDir the folder used for
+// sharing and saving until the user changes them, cacheDir a scratch folder for uploads.
+func New(configPath, defaultDir, cacheDir string, l Listener) *App {
+	os.MkdirAll(defaultDir, 0o755)
+	cfg := core.LoadConfigAt(configPath, defaultDir, defaultDir)
+	a := &App{
+		cfg:      cfg,
+		server:   core.NewServer(cfg),
+		client:   core.NewClient(),
+		listener: l,
+		stageDir: filepath.Join(cacheDir, "upload"),
+	}
+	a.server.SetAllowUploads(cfg.AllowUploads())
+	a.server.SetRequirePairing(cfg.RequirePairing())
+	a.server.SetActivityHandler(activityForwarder{a})
+	return a
+}
+
+// activityForwarder sends server activity as "server-activity" events. It is unexported
+// so gomobile doesn't try to bind core.Activity.
+type activityForwarder struct{ a *App }
+
+func (f activityForwarder) OnActivity(act *core.Activity) { f.a.emit("server-activity", act) }
+
+func (a *App) emit(name string, v any) {
+	if a.listener == nil {
+		return
+	}
+	data, _ := json.Marshal(v)
+	a.listener.OnEvent(name, string(data))
+}
+
+func (a *App) progress(event, path string) core.ProgressHandler {
+	return core.ProgressFunc(func(done, total int64) {
+		a.emit(event, map[string]any{"path": path, "done": done, "total": total})
+	})
+}
+
+// args is the union of every method's arguments.
+type args struct {
+	Path      string `json:"path"`
+	Addr      string `json:"addr"`
+	Code      string `json:"code"`
+	On        bool   `json:"on"`
+	Name      string `json:"name"`
+	Data      string `json:"data"` // base64 chunk for StageUpload
+	First     bool   `json:"first"`
+	TimeoutMs int64  `json:"timeoutMs"`
+}
+
+// Call runs method with JSON arguments and returns its JSON-encoded result ("null" when
+// there is none). Errors carry the same messages as on desktop.
+func (a *App) Call(method, argsJSON string) (string, error) {
+	var p args
+	if argsJSON != "" {
+		if err := json.Unmarshal([]byte(argsJSON), &p); err != nil {
+			return "", fmt.Errorf("invalid arguments for %s: %w", method, err)
+		}
+	}
+	res, err := a.dispatch(method, p)
+	if err != nil {
+		return "", err
+	}
+	out, err := json.Marshal(res)
+	return string(out), err
+}
+
+func (a *App) dispatch(method string, p args) (any, error) {
+	switch method {
+	// Server mode
+	case "StartServer":
+		return nil, a.server.Start()
+	case "Stop":
+		a.server.Stop()
+		a.client.Close()
+		return nil, nil
+	case "GetLocalAddresses":
+		return core.LocalAddresses(), nil
+	case "GetSharedDir":
+		return a.cfg.SharedDir(), nil
+	case "ListSharedFiles":
+		dir, err := core.ResolveInside(a.cfg.SharedDir(), p.Path)
+		if err != nil {
+			return nil, err
+		}
+		return orEmpty(core.ListDir(dir))
+	case "GetAllowUploads":
+		return a.cfg.AllowUploads(), nil
+	case "SetAllowUploads":
+		a.server.SetAllowUploads(p.On)
+		return nil, a.cfg.SetAllowUploads(p.On)
+	case "GetRequirePairing":
+		return a.cfg.RequirePairing(), nil
+	case "SetRequirePairing":
+		a.server.SetRequirePairing(p.On)
+		return nil, a.cfg.SetRequirePairing(p.On)
+	case "GetPairingCode":
+		return a.server.PairingCode(), nil
+
+	// Client mode
+	case "DiscoverServers":
+		timeout := 2 * time.Second
+		if p.TimeoutMs > 0 {
+			timeout = time.Duration(p.TimeoutMs) * time.Millisecond
+		}
+		servers, err := core.DiscoverServers(timeout)
+		if servers == nil {
+			servers = []string{}
+		}
+		return servers, err
+	case "Connect":
+		return nil, a.client.Connect(p.Addr)
+	case "Pair":
+		return nil, a.client.Pair(p.Code)
+	case "GetRemoteDir":
+		return a.client.RemoteDir()
+	case "ListRemoteFiles":
+		return orEmpty(a.client.ListFiles(p.Path))
+	case "DownloadFile":
+		return a.client.Download(p.Path, a.cfg.SaveDir(), a.progress("download-progress", p.Path))
+	case "DownloadFolder":
+		res, err := a.client.DownloadFolder(p.Path, a.cfg.SaveDir(), a.progress("download-progress", p.Path))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"path": res.Path, "files": res.Files, "skipped": res.Skipped}, nil
+	case "CancelDownload":
+		a.client.CancelTransfer()
+		return nil, nil
+	case "GetSaveDir":
+		return a.cfg.SaveDir(), nil
+	case "StageUpload":
+		return nil, a.stageUpload(p.Name, p.Data, p.First)
+	case "UploadStaged":
+		return a.uploadStaged(p.Name, p.Path)
+	}
+	return nil, fmt.Errorf("unknown method %q", method)
+}
+
+func orEmpty(files []core.FileData, err error) (any, error) {
+	if err != nil {
+		return nil, err
+	}
+	if files == nil {
+		files = []core.FileData{}
+	}
+	return files, nil
+}
+
+// stagedPath returns where the picked file name is assembled, refusing names with folders.
+func (a *App) stagedPath(name string) (string, error) {
+	if name == "" || name != filepath.Base(name) || !filepath.IsLocal(name) {
+		return "", fmt.Errorf("invalid file name %q", name)
+	}
+	return filepath.Join(a.stageDir, name), nil
+}
+
+// stageUpload appends a base64 chunk of a file picked in the WebView; first starts the file over.
+func (a *App) stageUpload(name, chunk string, first bool) error {
+	dest, err := a.stagedPath(name)
+	if err != nil {
+		return err
+	}
+	data, err := base64.StdEncoding.DecodeString(chunk)
+	if err != nil {
+		return fmt.Errorf("invalid upload chunk: %w", err)
+	}
+	flags := os.O_WRONLY | os.O_CREATE | os.O_APPEND
+	if first {
+		if err := os.MkdirAll(a.stageDir, 0o700); err != nil {
+			return err
+		}
+		flags |= os.O_TRUNC
+	}
+	f, err := os.OpenFile(dest, flags, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// uploadStaged sends a staged file into remoteDir and deletes the staged copy.
+func (a *App) uploadStaged(name, remoteDir string) (string, error) {
+	src, err := a.stagedPath(name)
+	if err != nil {
+		return "", err
+	}
+	defer os.Remove(src)
+	if _, err := os.Stat(src); err != nil {
+		return "", errors.New("nothing staged to upload")
+	}
+	return a.client.Upload(src, remoteDir, a.progress("upload-progress", name))
+}
