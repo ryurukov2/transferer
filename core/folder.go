@@ -15,6 +15,13 @@ type FolderResult struct {
 	Skipped int    // files the server refused to send (unreadable, symlinked folders, ...)
 }
 
+// Limits on what DownloadFolder will walk, so a huge or malicious tree can't run forever.
+// Variables so tests can lower them.
+var (
+	maxFolderDepth   = 64
+	maxFolderEntries = 100_000
+)
+
 type remoteFile struct {
 	rel  string
 	size int64
@@ -24,7 +31,8 @@ type remoteFile struct {
 // in saveDir (named like the remote one, with " (1)" etc. if taken), recreating the tree.
 // progress (which may be nil) is told the bytes received across all files.
 //
-// Files the server refuses are skipped and counted. On cancel or a lost connection the
+// The tree is listed first (at most maxFolderDepth levels and maxFolderEntries entries,
+// otherwise it fails before writing anything). Files the server refuses are skipped and counted. On cancel or a lost connection the
 // files completed so far are kept and only the partial file is removed.
 func (c *Client) DownloadFolder(rel, saveDir string, progress ProgressHandler) (*FolderResult, error) {
 	if rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) {
@@ -44,11 +52,18 @@ func (c *Client) DownloadFolder(rel, saveDir string, progress ProgressHandler) (
 		total   int64
 		invalid int
 	)
-	var walk func(dir string) error
-	walk = func(dir string) error {
+	seen := 0
+	var walk func(dir string, depth int) error
+	walk = func(dir string, depth int) error {
+		if depth > maxFolderDepth {
+			return fmt.Errorf("folder is nested more than %d levels deep", maxFolderDepth)
+		}
 		entries, err := c.listLocked(dir)
 		if err != nil {
 			return err
+		}
+		if seen += len(entries); seen > maxFolderEntries {
+			return fmt.Errorf("folder has more than %d entries", maxFolderEntries)
 		}
 		for _, e := range entries {
 			if !validName(e.Name) {
@@ -58,7 +73,7 @@ func (c *Client) DownloadFolder(rel, saveDir string, progress ProgressHandler) (
 			child := path.Join(dir, e.Name)
 			if e.IsFolder {
 				dirs = append(dirs, child)
-				if err := walk(child); err != nil {
+				if err := walk(child, depth+1); err != nil {
 					return err
 				}
 			} else {
@@ -68,7 +83,7 @@ func (c *Client) DownloadFolder(rel, saveDir string, progress ProgressHandler) (
 		}
 		return nil
 	}
-	if err := walk(rel); err != nil {
+	if err := walk(rel, 0); err != nil {
 		if c.wasCancelled() {
 			return nil, ErrCancelled
 		}

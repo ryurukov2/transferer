@@ -138,3 +138,29 @@ func TestDownloadFolderRejectsBadNames(t *testing.T) {
 		t.Errorf("files written outside the target: %v", es)
 	}
 }
+
+func TestDownloadFolderLimits(t *testing.T) {
+	shared, save := t.TempDir(), t.TempDir()
+	mkfile(t, filepath.Join(shared, "top", "a", "b", "c", "f.txt"), "x")
+	mkfile(t, filepath.Join(shared, "wide", "1.txt"), "1")
+	mkfile(t, filepath.Join(shared, "wide", "2.txt"), "2")
+	mkfile(t, filepath.Join(shared, "wide", "3.txt"), "3")
+	c := newTestPair(t, shared)
+
+	defer func(d, e int) { maxFolderDepth, maxFolderEntries = d, e }(maxFolderDepth, maxFolderEntries)
+	maxFolderDepth, maxFolderEntries = 2, 100
+	if _, err := c.DownloadFolder("top", save, nil); err == nil || !strings.Contains(err.Error(), "levels deep") {
+		t.Errorf("depth limit: err = %v", err)
+	}
+	maxFolderDepth, maxFolderEntries = 64, 2
+	if _, err := c.DownloadFolder("wide", save, nil); err == nil || !strings.Contains(err.Error(), "entries") {
+		t.Errorf("entry limit: err = %v", err)
+	}
+	if es := entries(t, save); len(es) != 0 {
+		t.Errorf("hitting a limit still wrote %v", es)
+	}
+	maxFolderDepth, maxFolderEntries = 3, 100
+	if res, err := c.DownloadFolder("top", save, nil); err != nil || res.Files != 1 {
+		t.Errorf("within limits: %+v, %v", res, err)
+	}
+}
