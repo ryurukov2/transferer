@@ -14,6 +14,7 @@ import {
   Pair,
   SelectSaveDir,
   UploadFile,
+  canChooseFolders,
 } from "../lib/api.js";
 import FileBrowser from "../components/FileBrowser.jsx";
 import { DownloadIcon, RefreshIcon, ServerIcon, UploadIcon, XIcon } from "../components/icons.jsx";
@@ -345,10 +346,12 @@ function ClientView({ onBack }) {
           />
 
           <Panel className="flex flex-col gap-3 p-4">
-            <FolderField label="Save to" path={saveDir} onChange={changeSaveDir}>
-              <Button variant="ghost" onClick={openSaveDir} className="shrink-0">
-                Open
-              </Button>
+            <FolderField label="Save to" path={saveDir} onChange={canChooseFolders() ? changeSaveDir : undefined}>
+              {canChooseFolders() && (
+                <Button variant="ghost" onClick={openSaveDir} className="shrink-0">
+                  Open
+                </Button>
+              )}
             </FolderField>
             {progress ? (
               <TransferProgress {...progress} onCancel={CancelDownload} />

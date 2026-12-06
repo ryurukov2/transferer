@@ -11,6 +11,7 @@ import {
   SelectSharedDir,
   SetAllowUploads,
   SetRequirePairing,
+  canChooseFolders,
 } from "../lib/api.js";
 import FileBrowser from "../components/FileBrowser.jsx";
 import { DownloadIcon, UploadIcon, UserIcon } from "../components/icons.jsx";
@@ -169,10 +170,12 @@ function ServerView({ onBack }) {
       <div className="flex min-h-0 flex-1 gap-4 p-6">
         <div className="flex min-w-0 flex-1 flex-col gap-4">
           <Panel className="p-4">
-            <FolderField label="Shared folder" path={sharedDir} onChange={changeFolder}>
-              <Button variant="ghost" onClick={openFolder} className="shrink-0">
-                Open
-              </Button>
+            <FolderField label="Shared folder" path={sharedDir} onChange={canChooseFolders() ? changeFolder : undefined}>
+              {canChooseFolders() && (
+                <Button variant="ghost" onClick={openFolder} className="shrink-0">
+                  Open
+                </Button>
+              )}
             </FolderField>
             <div className="mt-3 border-t border-slate-800 pt-3">
               <Toggle
