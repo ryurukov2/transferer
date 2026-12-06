@@ -10,7 +10,7 @@ export function Button({ variant = "secondary", className = "", children, ...pro
   return (
     <button
       type="button"
-      className={`inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition
+      className={`inline-flex items-center justify-center gap-2 min-h-11 rounded-lg px-3.5 py-2 text-sm font-medium transition md:min-h-0
         focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400
         disabled:cursor-not-allowed disabled:opacity-40 ${buttonVariants[variant]} ${className}`}
       {...props}
@@ -38,7 +38,7 @@ export function Panel({ className = "", children }) {
 /** Top bar shared by both modes: back button, title/subtitle and right-hand actions. */
 export function PageHeader({ title, subtitle, onBack, actions }) {
   return (
-    <header className="flex items-center gap-3 border-b border-slate-800 px-6 py-4">
+    <header className="flex items-center gap-3 border-b border-slate-800 px-3 py-3 md:px-6 md:py-4">
       <Button variant="ghost" onClick={onBack} className="-ml-2 px-2" title="Back to start">
         <BackIcon />
       </Button>
@@ -88,7 +88,7 @@ export function Toggle({ label, hint, checked, onChange }) {
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 accent-sky-500"
+        className="h-5 w-5 shrink-0 accent-sky-500 md:h-4 md:w-4"
       />
       <span className="min-w-0 flex-1">
         {label}

@@ -26,7 +26,7 @@ function FileList({ files, parentPath = null, selected, onSelect, onOpenFolder, 
             onClick={() => (file.isFolder ? onOpenFolder?.(file.name) : onSelect?.(file.name))}
             onDoubleClick={() => !file.isFolder && activate()}
             onKeyDown={(e) => e.key === "Enter" && activate()}
-            className={`flex items-center gap-3 px-4 py-2.5 text-sm outline-none transition
+            className={`flex items-center gap-3 px-4 py-3.5 text-sm outline-none md:py-2.5 transition
               ${clickable ? "cursor-pointer hover:bg-slate-800/60 focus-visible:bg-slate-800/60" : ""}
               ${isSelected ? "bg-sky-500/15 text-white hover:bg-sky-500/20" : "text-slate-200"}`}
           >
@@ -54,7 +54,7 @@ function FileList({ files, parentPath = null, selected, onSelect, onOpenFolder, 
                   onDownloadFolder(file.name);
                 }}
                 onKeyDown={(e) => e.stopPropagation()}
-                className="shrink-0 rounded-md p-1 text-slate-500 hover:bg-slate-700 hover:text-sky-300"
+                className="shrink-0 rounded-md p-2.5 text-slate-500 md:p-1 hover:bg-slate-700 hover:text-sky-300"
               >
                 <DownloadIcon className="h-4 w-4" />
               </button>

@@ -69,7 +69,7 @@ function FileBrowser({ rootLabel, browser, selected, onSelect, onOpenFile, onDow
 
   return (
     <Panel className={`flex min-h-0 flex-col ${className}`}>
-      <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2">
+      <div className="flex items-center gap-2 border-b border-slate-800 px-2 py-2 md:px-3">
         <Breadcrumbs rootLabel={rootLabel} path={path} onNavigate={open} />
         {!placeholder && files.length > 0 && (
           <label className="relative shrink-0">
@@ -79,7 +79,7 @@ function FileBrowser({ rootLabel, browser, selected, onSelect, onOpenFile, onDow
               onChange={(e) => setFilter(e.target.value)}
               placeholder="Filter"
               aria-label="Filter files"
-              className="w-36 rounded-md border border-slate-700 bg-slate-950 py-1 pl-7 pr-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-sky-500 focus:outline-none"
+              className="w-24 rounded-md sm:w-36 border border-slate-700 bg-slate-950 py-1 pl-7 pr-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-sky-500 focus:outline-none"
             />
           </label>
         )}

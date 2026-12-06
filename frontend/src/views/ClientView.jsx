@@ -33,7 +33,7 @@ function ServerSidebar({ servers, scanning, connected, connecting, onScan, onCon
   };
 
   return (
-    <Panel className="flex w-64 shrink-0 flex-col">
+    <Panel className="flex max-h-56 w-full shrink-0 flex-col md:max-h-none md:w-64">
       <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5">
         <span className="text-sm font-medium text-slate-300">Computers</span>
         <Button variant="ghost" onClick={onScan} disabled={scanning} className="px-2 py-1.5" title="Scan again">
@@ -323,7 +323,7 @@ function ClientView({ onBack }) {
         onBack={onBack}
       />
 
-      <div className="flex min-h-0 flex-1 gap-4 p-6">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 md:flex-row md:gap-4 md:overflow-visible md:p-6">
         <ServerSidebar
           servers={servers}
           scanning={scanning}
@@ -333,7 +333,7 @@ function ClientView({ onBack }) {
           onConnect={connect}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col gap-4">
+        <div className="flex min-w-0 flex-1 flex-col gap-3 md:gap-4">
           <FileBrowser
             rootLabel={connected ? connected.split(":")[0] : "Server"}
             browser={browser}
@@ -342,7 +342,7 @@ function ClientView({ onBack }) {
             onOpenFile={download}
             onDownloadFolder={downloadFolder}
             placeholder={placeholder}
-            className="flex-1"
+            className="min-h-[55vh] flex-1 md:min-h-0"
           />
 
           <Panel className="flex flex-col gap-3 p-4">
@@ -356,19 +356,19 @@ function ClientView({ onBack }) {
             {progress ? (
               <TransferProgress {...progress} onCancel={CancelDownload} />
             ) : (
-              <div className="flex gap-2">
-                <Button variant="primary" onClick={() => download()} disabled={!selected} className="min-w-0 flex-1 py-2.5">
+              <div className="flex flex-wrap gap-2 md:flex-nowrap">
+                <Button variant="primary" onClick={() => download()} disabled={!selected} className="min-w-0 flex-1 basis-full py-2.5 md:basis-auto">
                   <DownloadIcon className="h-4 w-4" />
                   <span className="truncate">
                     {selected ? `Download ${basename(selected)}` : "Select a file to download"}
                   </span>
                 </Button>
-                <Button onClick={upload} disabled={!connected} className="shrink-0 py-2.5" title="Send a file to this folder">
+                <Button onClick={upload} disabled={!connected} className="flex-1 shrink-0 py-2.5 md:flex-none" title="Send a file to this folder">
                   <UploadIcon className="h-4 w-4" /> Upload file
                 </Button>
               </div>
             )}
-            <p className="text-center text-xs text-slate-500">
+            <p className="hidden text-center text-xs text-slate-500 md:block">
               Click a folder to open it · double-click a file to download it · use ↓ on a folder to download all of it
             </p>
           </Panel>

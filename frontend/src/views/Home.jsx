@@ -22,11 +22,11 @@ function ModeCard({ icon, title, description, accent, onClick, busy }) {
 
 function Home({ onShare, onReceive, starting }) {
   return (
-    <div className="flex h-full flex-col items-center justify-center px-6">
+    <div className="flex h-full flex-col items-center justify-center overflow-y-auto px-4 py-6 md:px-6">
       <h1 className="text-3xl font-bold tracking-tight text-white">Transferer</h1>
-      <p className="mt-2 text-slate-400">Send files between computers on your local network.</p>
+      <p className="mt-2 text-center text-slate-400">Send files between computers on your local network.</p>
 
-      <div className="mt-10 grid w-full max-w-2xl grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="mt-8 grid md:mt-10 w-full max-w-2xl grid-cols-1 gap-4 sm:grid-cols-2">
         <ModeCard
           icon={<ShareIcon className="h-6 w-6" />}
           title="Share files"

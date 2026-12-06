@@ -49,7 +49,7 @@ function useServerActivity() {
 
 function ActivityFeed({ clients, events }) {
   return (
-    <Panel className="flex w-72 shrink-0 flex-col">
+    <Panel className="flex max-h-72 w-full shrink-0 flex-col md:max-h-none md:w-72">
       <div className="border-b border-slate-800 px-4 py-2.5 text-sm font-medium text-slate-300">
         Activity
         <span className="ml-2 font-normal text-slate-500">
@@ -167,8 +167,8 @@ function ServerView({ onBack }) {
         }
       />
 
-      <div className="flex min-h-0 flex-1 gap-4 p-6">
-        <div className="flex min-w-0 flex-1 flex-col gap-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 md:flex-row md:gap-4 md:overflow-visible md:p-6">
+        <div className="flex min-w-0 flex-1 flex-col gap-3 md:gap-4">
           <Panel className="p-4">
             <FolderField label="Shared folder" path={sharedDir} onChange={canChooseFolders() ? changeFolder : undefined}>
               {canChooseFolders() && (
@@ -184,7 +184,7 @@ function ServerView({ onBack }) {
                 checked={allowUploads}
                 onChange={toggleUploads}
               />
-              <div className="mt-3 flex items-center gap-4">
+              <div className="mt-3 flex flex-wrap items-center gap-3 md:flex-nowrap md:gap-4">
                 <div className="min-w-0 flex-1">
                   <Toggle
                     label="Require pairing code"
@@ -201,7 +201,7 @@ function ServerView({ onBack }) {
               </div>
             </div>
           </Panel>
-          <FileBrowser rootLabel="Shared folder" browser={browser} className="flex-1" />
+          <FileBrowser rootLabel="Shared folder" browser={browser} className="min-h-[55vh] flex-1 md:min-h-0" />
         </div>
         <ActivityFeed clients={clients} events={events} />
       </div>
