@@ -4,7 +4,10 @@ export default {
     "./src/**/*.{js,jsx,ts,tsx}",
   ],
   theme: {
-    extend: {},
+    extend: {
+      // Desktop layout from the window's minimum width (720px in main.go); phones stack below it.
+      screens: { md: "720px" },
+    },
   },
   plugins: [],
 }
