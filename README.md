@@ -39,6 +39,28 @@ wails build      # binary in build/bin/
 go test ./...    # protocol and path tests
 ```
 
+## Android (preview)
+
+The same React UI runs on Android through [Capacitor](https://capacitorjs.com), with the Go core
+compiled by [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile). A small plugin
+(`frontend/android/.../TransfererPlugin.java`) forwards calls to the Go wrapper in `mobile/`.
+
+Build a debug APK (needs Go, Node, the Android SDK + NDK, JDK 21 and
+`go install golang.org/x/mobile/cmd/gomobile@latest && gomobile init`):
+
+```sh
+./scripts/build-android.sh
+# -> frontend/android/app/build/outputs/apk/debug/app-debug.apk
+```
+
+What works: sharing (with uploads and pairing), discovering computers, browsing, downloading
+files and folders, and uploading a file picked on the phone.
+
+Limits for now:
+- The app must stay open while sharing or transferring (no background service yet).
+- Files are shared from and saved to the app's own folder,
+  `Android/data/dev.ryurukov.transferer/files/Transferer`; choosing another folder isn't supported yet.
+
 ## How it works
 
 ```
