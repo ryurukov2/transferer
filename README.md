@@ -58,8 +58,14 @@ files and folders, and uploading a file picked on the phone.
 
 Limits for now:
 - The app must stay open while sharing or transferring (no background service yet).
-- Files are shared from and saved to the app's own folder,
-  `Android/data/dev.ryurukov.transferer/files/Transferer`; choosing another folder isn't supported yet.
+- By default files are shared from and saved to the app's own folder,
+  `Android/data/dev.ryurukov.transferer/files/Transferer`, which needs no permission.
+
+Choosing another folder ("Change" on either screen) opens an in-app folder browser. Folders outside
+the app's own one need **All files access** (`MANAGE_EXTERNAL_STORAGE`; on Android 10 and older the
+storage permission): the app asks for it and opens the system setting. It is used so the Go core can
+read and write ordinary file paths in any folder you pick. Play Store apps rarely get this permission,
+but the APK is sideloaded, so it's fine here; you can revoke it in Settings at any time.
 
 ## How it works
 
