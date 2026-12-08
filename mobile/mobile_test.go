@@ -127,3 +127,38 @@ func TestActivityEvents(t *testing.T) {
 		t.Fatalf("events = %q", r.events)
 	}
 }
+
+func TestFolders(t *testing.T) {
+	a, shared := newTestApp(t)
+	os.MkdirAll(filepath.Join(shared, "b", "inner"), 0o755)
+	os.MkdirAll(filepath.Join(shared, "a"), 0o755)
+	os.WriteFile(filepath.Join(shared, "f.txt"), nil, 0o644)
+
+	var got folderListing
+	json.Unmarshal([]byte(call(t, a, "ListFolders", map[string]any{"path": shared + "/"})), &got)
+	if got.Path != shared || got.Parent != filepath.Dir(shared) || strings.Join(got.Folders, ",") != "a,b" {
+		t.Fatalf("listing = %+v", got)
+	}
+	json.Unmarshal([]byte(call(t, a, "ListFolders", map[string]any{"path": "/"})), &got)
+	if got.Parent != "" {
+		t.Fatalf("root parent = %q", got.Parent)
+	}
+	if got := call(t, a, "GetAppDir", nil); got != `"`+shared+`"` {
+		t.Fatalf("app dir = %s", got)
+	}
+
+	dir := filepath.Join(shared, "b")
+	call(t, a, "SetSharedDir", map[string]any{"path": dir})
+	call(t, a, "SetSaveDir", map[string]any{"path": dir})
+	if a.cfg.SharedDir() != dir || a.cfg.SaveDir() != dir {
+		t.Fatalf("dirs = %s, %s", a.cfg.SharedDir(), a.cfg.SaveDir())
+	}
+	for _, bad := range []string{"", "relative", filepath.Join(shared, "missing"), filepath.Join(shared, "f.txt")} {
+		if _, err := a.Call("SetSaveDir", `{"path":"`+bad+`"}`); err == nil {
+			t.Fatalf("SetSaveDir(%q) accepted", bad)
+		}
+		if _, err := a.Call("ListFolders", `{"path":"`+bad+`"}`); err == nil {
+			t.Fatalf("ListFolders(%q) accepted", bad)
+		}
+	}
+}

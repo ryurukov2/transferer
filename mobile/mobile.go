@@ -30,6 +30,7 @@ type App struct {
 	client   *core.Client
 	listener Listener
 	stageDir string // where picked files are assembled before uploading
+	appDir   string // the default folder, usable without storage permission
 }
 
 // New creates the app. configPath is the settings file, defaultDir the folder used for
@@ -43,6 +44,7 @@ func New(configPath, defaultDir, cacheDir string, l Listener) *App {
 		client:   core.NewClient(),
 		listener: l,
 		stageDir: filepath.Join(cacheDir, "upload"),
+		appDir:   defaultDir,
 	}
 	a.server.SetAllowUploads(cfg.AllowUploads())
 	a.server.SetRequirePairing(cfg.RequirePairing())
@@ -163,6 +165,20 @@ func (a *App) dispatch(method string, p args) (any, error) {
 		return nil, nil
 	case "GetSaveDir":
 		return a.cfg.SaveDir(), nil
+	case "SetSharedDir":
+		if err := checkDir(p.Path); err != nil {
+			return nil, err
+		}
+		return p.Path, a.cfg.SetSharedDir(p.Path)
+	case "SetSaveDir":
+		if err := checkDir(p.Path); err != nil {
+			return nil, err
+		}
+		return p.Path, a.cfg.SetSaveDir(p.Path)
+	case "GetAppDir":
+		return a.appDir, nil
+	case "ListFolders":
+		return listFolders(p.Path)
 	case "StageUpload":
 		return nil, a.stageUpload(p.Name, p.Data, p.First)
 	case "UploadStaged":
@@ -228,4 +244,47 @@ func (a *App) uploadStaged(name, remoteDir string) (string, error) {
 		return "", errors.New("nothing staged to upload")
 	}
 	return a.client.Upload(src, remoteDir, a.progress("upload-progress", name))
+}
+
+func checkDir(dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("invalid folder %q", dir)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	return nil
+}
+
+// folderListing is what ListFolders returns to the in-app folder chooser.
+type folderListing struct {
+	Path    string   `json:"path"`
+	Parent  string   `json:"parent"` // "" at the filesystem root
+	Folders []string `json:"folders"`
+}
+
+// listFolders lists the visible subfolders of dir, for choosing a folder without a native picker.
+func listFolders(dir string) (any, error) {
+	if err := checkDir(dir); err != nil {
+		return nil, err
+	}
+	dir = filepath.Clean(dir)
+	entries, err := core.ListDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	res := folderListing{Path: dir, Folders: []string{}}
+	if parent := filepath.Dir(dir); parent != dir {
+		res.Parent = parent
+	}
+	for _, e := range entries {
+		if e.IsFolder {
+			res.Folders = append(res.Folders, e.Name)
+		}
+	}
+	return res, nil
 }
