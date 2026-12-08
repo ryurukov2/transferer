@@ -15,7 +15,9 @@ import {
   SelectSaveDir,
   UploadFile,
   canChooseFolders,
+  SetSaveDir,
 } from "../lib/api.js";
+import { useFolderChooser } from "../components/FolderChooser.jsx";
 import FileBrowser from "../components/FileBrowser.jsx";
 import { DownloadIcon, RefreshIcon, ServerIcon, UploadIcon, XIcon } from "../components/icons.jsx";
 import { useToast } from "../components/Toast.jsx";
@@ -296,9 +298,13 @@ function ClientView({ onBack }) {
     if (connected) connect(connected, browser.path);
   };
 
+  const [chooseFolder, folderChooser] = useFolderChooser();
+
   const changeSaveDir = async () => {
     try {
-      const dir = await SelectSaveDir();
+      const dir = canChooseFolders()
+        ? await SelectSaveDir()
+        : await chooseFolder("Save downloads to", saveDir, SetSaveDir);
       if (dir) setSaveDir(dir);
     } catch (err) {
       notify(errorMessage(err), { type: "error" });
@@ -346,7 +352,7 @@ function ClientView({ onBack }) {
           />
 
           <Panel className="flex flex-col gap-3 p-4">
-            <FolderField label="Save to" path={saveDir} onChange={canChooseFolders() ? changeSaveDir : undefined}>
+            <FolderField label="Save to" path={saveDir} onChange={changeSaveDir}>
               {canChooseFolders() && (
                 <Button variant="ghost" onClick={openSaveDir} className="shrink-0">
                   Open
@@ -374,6 +380,7 @@ function ClientView({ onBack }) {
           </Panel>
         </div>
       </div>
+      {folderChooser}
     </div>
   );
 }

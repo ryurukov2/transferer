@@ -9,7 +9,8 @@ const isWails = () => typeof window !== "undefined" && Boolean(window.go?.main?.
 const isNative = () => !isWails() && Capacitor.isNativePlatform();
 const Plugin = registerPlugin("Transferer");
 
-// Folder pickers and "open in file manager" exist only on desktop for now.
+// Native folder dialogs and "open in file manager" exist only on desktop; Android uses
+// the in-app FolderChooser instead.
 export const canChooseFolders = () => !isNative();
 
 const unsupported = (name) =>
@@ -73,6 +74,17 @@ export const SetAllowUploads = call("SetAllowUploads", ["on"]);
 export const GetRequirePairing = call("GetRequirePairing");
 export const SetRequirePairing = call("SetRequirePairing", ["on"]);
 export const GetPairingCode = call("GetPairingCode");
+
+// Android only: set a folder chosen in the in-app folder chooser (desktop uses Select*Dir).
+export const SetSharedDir = call("SetSharedDir", ["path"]);
+export const SetSaveDir = call("SetSaveDir", ["path"]);
+// Android only: folders inside path ({path, parent, folders}), and the app's own folder.
+export const ListFolders = call("ListFolders", ["path"]);
+export const GetAppDir = call("GetAppDir");
+// Android only: "All files access", needed for folders outside the app's own folder.
+// RequestAllFilesAccess opens the system settings on Android 11+; check again on resume.
+export const HasAllFilesAccess = () => Plugin.hasAllFilesAccess().then((r) => r.granted);
+export const RequestAllFilesAccess = () => Plugin.requestAllFilesAccess().then((r) => r.granted);
 
 // Client mode
 export const DiscoverServers = call("DiscoverServers");

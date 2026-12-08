@@ -12,7 +12,9 @@ import {
   SetAllowUploads,
   SetRequirePairing,
   canChooseFolders,
+  SetSharedDir,
 } from "../lib/api.js";
+import { useFolderChooser } from "../components/FolderChooser.jsx";
 import FileBrowser from "../components/FileBrowser.jsx";
 import { DownloadIcon, UploadIcon, UserIcon } from "../components/icons.jsx";
 import { useToast } from "../components/Toast.jsx";
@@ -117,9 +119,13 @@ function ServerView({ onBack }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const [chooseFolder, folderChooser] = useFolderChooser();
+
   const changeFolder = async () => {
     try {
-      const dir = await SelectSharedDir();
+      const dir = canChooseFolders()
+        ? await SelectSharedDir()
+        : await chooseFolder("Folder to share", sharedDir, SetSharedDir);
       if (dir) {
         setSharedDir(dir);
         browser.open("");
@@ -170,7 +176,7 @@ function ServerView({ onBack }) {
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 md:flex-row md:gap-4 md:overflow-visible md:p-6">
         <div className="flex min-w-0 flex-1 flex-col gap-3 md:gap-4">
           <Panel className="p-4">
-            <FolderField label="Shared folder" path={sharedDir} onChange={canChooseFolders() ? changeFolder : undefined}>
+            <FolderField label="Shared folder" path={sharedDir} onChange={changeFolder}>
               {canChooseFolders() && (
                 <Button variant="ghost" onClick={openFolder} className="shrink-0">
                   Open
@@ -205,6 +211,7 @@ function ServerView({ onBack }) {
         </div>
         <ActivityFeed clients={clients} events={events} />
       </div>
+      {folderChooser}
     </div>
   );
 }
