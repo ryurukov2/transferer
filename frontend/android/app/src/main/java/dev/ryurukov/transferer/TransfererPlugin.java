@@ -1,12 +1,21 @@
 package dev.ryurukov.transferer;
 
+import android.Manifest;
 import android.content.Context;
+import android.content.Intent;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
+import android.os.Build;
+import android.os.Environment;
+import android.provider.Settings;
 import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -14,7 +23,11 @@ import org.json.JSONArray;
 
 // Forwards calls from frontend/src/lib/api.js to the Go core (mobile.App.call) and Go
 // events to JavaScript listeners. All logic lives in Go; see mobile/mobile.go.
-@CapacitorPlugin(name = "Transferer")
+@CapacitorPlugin(
+    name = "Transferer",
+    permissions = @Permission(
+        alias = "storage",
+        strings = { Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE }))
 public class TransfererPlugin extends Plugin implements dev.ryurukov.mobile.Listener {
     private dev.ryurukov.mobile.App app;
     // Transfers block, so they get their own threads; everything else is quick.
@@ -63,6 +76,52 @@ public class TransfererPlugin extends Plugin implements dev.ryurukov.mobile.List
                 if (lock != null) lock.release();
             }
         });
+    }
+
+    // "All files access" lets the user share or save to any folder with plain paths.
+    // Android 11+ grants it in Settings; older versions use the storage runtime permission.
+    private boolean allFilesAccess() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return Environment.isExternalStorageManager();
+        return getPermissionState("storage") == PermissionState.GRANTED;
+    }
+
+    private void resolveAccess(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("granted", allFilesAccess());
+        call.resolve(ret);
+    }
+
+    @PluginMethod
+    public void hasAllFilesAccess(PluginCall call) {
+        resolveAccess(call);
+    }
+
+    // Opens the settings screen on Android 11+ (the UI re-checks when the app resumes).
+    @PluginMethod
+    public void requestAllFilesAccess(PluginCall call) {
+        if (allFilesAccess()) {
+            resolveAccess(call);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + getContext().getPackageName())));
+            } catch (Exception e) {
+                try {
+                    getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                } catch (Exception e2) {
+                    call.reject("Couldn't open the All files access settings");
+                    return;
+                }
+            }
+            resolveAccess(call);
+        } else {
+            requestPermissionForAlias("storage", call, "storageResult");
+        }
+    }
+
+    @PermissionCallback
+    private void storageResult(PluginCall call) {
+        resolveAccess(call);
     }
 
     @Override
