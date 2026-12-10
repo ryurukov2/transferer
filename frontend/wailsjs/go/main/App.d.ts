@@ -48,4 +48,6 @@ export function StartServer():Promise<void>;
 
 export function Stop():Promise<void>;
 
-export function UploadFile(arg1:string):Promise<string>;
+export function UploadFiles(arg1:string):Promise<Array<string>>;
+
+export function UploadPaths(arg1:string,arg2:Array<string>):Promise<Array<string>>;

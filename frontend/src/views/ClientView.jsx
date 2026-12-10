@@ -13,7 +13,10 @@ import {
   PAIRING_REQUIRED,
   Pair,
   SelectSaveDir,
-  UploadFile,
+  OnFileDrop,
+  UploadFiles,
+  UploadPaths,
+  canDropFiles,
   canChooseFolders,
   SetSaveDir,
 } from "../lib/api.js";
@@ -273,14 +276,15 @@ function ClientView({ onBack }) {
     }
   };
 
-  const upload = async () => {
+  // pick() resolves with the saved remote paths; [] means the picker was cancelled.
+  const runUpload = async (pick, label) => {
     if (!connected || progress) return;
     const folder = browser.path;
-    setProgress({ verb: "Uploading", path: "a file", done: 0, total: 0 });
+    setProgress({ verb: "Uploading", path: label, done: 0, total: 0 });
     try {
-      const saved = await UploadFile(folder);
-      if (saved) {
-        notify(`Uploaded as ${saved}`);
+      const saved = (await pick(folder)) ?? [];
+      if (saved.length) {
+        notify(saved.length === 1 ? `Uploaded as ${saved[0]}` : `Uploaded ${saved.length} files`);
         openFolder(folder);
       }
     } catch (err) {
@@ -289,6 +293,37 @@ function ClientView({ onBack }) {
       setProgress(null);
     }
   };
+
+  const upload = () => runUpload(UploadFiles, "files");
+
+  // Desktop: files dropped onto the window go into the open folder.
+  const [dragging, setDragging] = useState(false);
+  const dropRef = useRef(null);
+  dropRef.current = (paths) => {
+    setDragging(false);
+    if (!paths.length) return;
+    if (!connected) return notify("Connect to a computer before dropping files", { type: "error" });
+    if (progress) return notify("Wait for the current transfer to finish", { type: "error" });
+    runUpload((folder) => UploadPaths(folder, paths), paths.length === 1 ? basename(paths[0]) : `${paths.length} files`);
+  };
+  useEffect(() => {
+    if (!canDropFiles()) return undefined;
+    const off = OnFileDrop((paths) => dropRef.current(paths));
+    let depth = 0; // dragenter/dragleave fire for every child element
+    const hasFiles = (e) => Array.from(e.dataTransfer?.types ?? []).includes("Files");
+    const enter = (e) => hasFiles(e) && ++depth === 1 && setDragging(true);
+    const leave = (e) => hasFiles(e) && --depth <= 0 && ((depth = 0), setDragging(false));
+    const drop = () => ((depth = 0), setDragging(false));
+    window.addEventListener("dragenter", enter);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      off();
+      window.removeEventListener("dragenter", enter);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
 
   const transferFailed = (what, err) => {
     const msg = errorMessage(err);
@@ -369,18 +404,31 @@ function ClientView({ onBack }) {
                     {selected ? `Download ${basename(selected)}` : "Select a file to download"}
                   </span>
                 </Button>
-                <Button onClick={upload} disabled={!connected} className="flex-1 shrink-0 py-2.5 md:flex-none" title="Send a file to this folder">
-                  <UploadIcon className="h-4 w-4" /> Upload file
+                <Button onClick={upload} disabled={!connected} className="flex-1 shrink-0 py-2.5 md:flex-none" title="Send files to this folder">
+                  <UploadIcon className="h-4 w-4" /> Upload files
                 </Button>
               </div>
             )}
             <p className="hidden text-center text-xs text-slate-500 md:block">
-              Click a folder to open it · double-click a file to download it · use ↓ on a folder to download all of it
+              Click a folder to open it · double-click a file to download it · use ↓ on a folder to download all of it{canDropFiles() && " · drop files here to upload"}
             </p>
           </Panel>
         </div>
       </div>
       {folderChooser}
+      {dragging && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-6">
+          <div className="flex flex-col items-center gap-3 rounded-2xl border-2 border-dashed border-sky-500 px-10 py-8 text-center">
+            <UploadIcon className="h-10 w-10 text-sky-400" />
+            <div className="text-lg font-semibold text-white">
+              {connected ? "Drop to upload" : "Connect to a computer first"}
+            </div>
+            {connected && (
+              <div className="text-sm text-slate-400">into {browser.path ? `/${browser.path}` : "the shared folder"} on {connected}</div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

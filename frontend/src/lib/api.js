@@ -38,26 +38,27 @@ const androidOnly = (name, argNames = [], android) => {
 
 const desktopOnly = (name) => () => Promise.reject(new Error(`${name} is not available on Android yet`));
 
-// UploadFile on Android: pick a file in the WebView, stream it to Go in base64 chunks,
-// then upload the staged copy. Resolves "" if the picker is cancelled.
+// UploadFiles on Android: pick files in the WebView, stream each to Go in base64 chunks,
+// then upload the staged copy, one file after another. Resolves [] if the picker is cancelled.
 const CHUNK = 512 * 1024;
-// Resolves with the picked file, or null if the picker is closed. The input's "cancel" event
+// Resolves with the picked files, or [] if the picker is closed. The input's "cancel" event
 // needs WebView 113+, so as a fallback: when the window regains focus and no file arrives
 // shortly after, treat it as cancelled.
-function pickFile() {
+function pickFiles() {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
+    input.multiple = true;
     let done = false;
-    const finish = (file) => {
+    const finish = (files) => {
       if (done) return;
       done = true;
       window.removeEventListener("focus", onFocus);
-      resolve(file);
+      resolve(files);
     };
-    const onFocus = () => setTimeout(() => !input.files?.length && finish(null), 1000);
-    input.onchange = () => finish(input.files?.[0] ?? null);
-    input.oncancel = () => finish(null);
+    const onFocus = () => setTimeout(() => !input.files?.length && finish([]), 1000);
+    input.onchange = () => finish(Array.from(input.files ?? []));
+    input.oncancel = () => finish([]);
     window.addEventListener("focus", onFocus);
     input.click();
   });
@@ -76,27 +77,41 @@ const progressListeners = new Set(); // "upload-progress" subscribers, also told
 const cancelledError = () => new Error("transfer cancelled"); // same message as core.ErrCancelled
 let uploadSeq = 0;
 
-async function uploadFromWebView(folder) {
-  const file = await pickFile();
-  if (!file) return "";
-  const id = `${Date.now()}-${++uploadSeq}`;
+const batchLabel = (files) => (files.length === 1 ? files[0].name : `${files.length} files`);
+const emitUploadProgress = (p) => progressListeners.forEach((cb) => cb(p));
+
+// Stages one picked file in Go's cache. Progress shows the staging of this file.
+async function stageFile(file, id, label) {
   stagingCancelled = false;
   try {
     for (let off = 0; off === 0 || off < file.size; off += CHUNK) {
       if (stagingCancelled) throw cancelledError();
       const data = await toBase64(file.slice(off, off + CHUNK));
       await nativeCall("StageUpload", { id, name: file.name, data, first: off === 0 });
-      // The bar fills once while staging, then again as Go sends the file.
-      progressListeners.forEach((cb) =>
-        cb({ path: file.name, done: Math.min(off + CHUNK, file.size), total: file.size }),
-      );
+      emitUploadProgress({ path: `${label} (preparing ${file.name})`, done: Math.min(off + CHUNK, file.size), total: file.size });
     }
     if (stagingCancelled) throw cancelledError();
   } catch (err) {
     nativeCall("DiscardStaged", { id }).catch(() => {});
     throw err;
   }
-  return nativeCall("UploadStaged", { id, name: file.name, path: folder }); // removes the staged copy
+}
+
+async function uploadFromWebView(folder) {
+  const files = await pickFiles();
+  if (!files.length) return [];
+  const label = batchLabel(files);
+  const total = files.reduce((n, f) => n + f.size, 0);
+  const saved = [];
+  let base = 0;
+  for (const file of files) {
+    const id = `${Date.now()}-${++uploadSeq}`;
+    await stageFile(file, id, label);
+    // removes the staged copy; Go reports progress across the whole batch
+    saved.push(await nativeCall("UploadStaged", { id, name: file.name, path: folder, base, total, label }));
+    base += file.size;
+  }
+  return saved;
 }
 
 // Server mode
@@ -137,7 +152,10 @@ export const GetRemoteDir = call("GetRemoteDir");
 export const ListRemoteFiles = call("ListRemoteFiles", ["path"]);
 export const DownloadFile = call("DownloadFile", ["path"]);
 export const DownloadFolder = call("DownloadFolder", ["path"]);
-export const UploadFile = call("UploadFile", [], uploadFromWebView);
+// Resolves with the saved remote paths ([] if the picker is cancelled).
+export const UploadFiles = call("UploadFiles", [], uploadFromWebView);
+// Desktop only: uploads local paths (files dropped onto the window) into folder.
+export const UploadPaths = call("UploadPaths", [], desktopOnly("Dropping files"));
 // Cancels uploads too, including a file still being staged on Android.
 export const CancelDownload = call("CancelDownload", [], () => {
   stagingCancelled = true;
@@ -149,6 +167,15 @@ export const SelectSaveDir = call("SelectSaveDir", [], desktopOnly("Choosing a f
 
 // Error message the backend uses when the server wants a pairing code first.
 export const PAIRING_REQUIRED = "pairing required";
+
+// Desktop only: calls onDrop(paths) when files are dropped anywhere on the window and returns
+// an unsubscribe function. A no-op elsewhere.
+export function OnFileDrop(onDrop) {
+  if (!isWails()) return () => {};
+  runtime.OnFileDrop((_x, _y, paths) => onDrop(paths ?? []), false);
+  return () => runtime.OnFileDropOff();
+}
+export const canDropFiles = () => isWails();
 
 // Subscribes to a backend event ("server-activity", "download-progress", "upload-progress") and returns
 // an unsubscribe function. On Android it maps to the plugin's addListener. Elsewhere it warns

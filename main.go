@@ -26,6 +26,8 @@ func main() {
 		},
 		// Matches the frontend's background (slate-950) to avoid a flash on startup.
 		BackgroundColour: &options.RGBA{R: 2, G: 6, B: 23, A: 255},
+		// Files dropped onto the window are uploaded by the client view (runtime.OnFileDrop).
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
 		OnStartup:        app.startup,
 		OnShutdown:       app.shutdown,
 		Bind:             []interface{}{app},

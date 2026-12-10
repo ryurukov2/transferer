@@ -235,3 +235,40 @@ func TestUploadSizeMustBeDigits(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadFiles(t *testing.T) {
+	shared := t.TempDir()
+	c := connectTo(t, uploadServer(shared, true))
+	a := writeTemp(t, "a.txt", "aaa")
+	b := writeTemp(t, "b.txt", "bbbbb")
+	var last, lastTotal int64
+	saved, err := c.UploadFiles([]string{a, b}, "", ProgressFunc(func(done, total int64) {
+		if done < last {
+			t.Errorf("progress went back: %d after %d", done, last)
+		}
+		last, lastTotal = done, total
+	}))
+	if err != nil || len(saved) != 2 || saved[0] != "a.txt" || saved[1] != "b.txt" {
+		t.Fatalf("saved = %v, %v", saved, err)
+	}
+	if last != 8 || lastTotal != 8 {
+		t.Errorf("progress = %d/%d, want 8/8", last, lastTotal)
+	}
+	if got, _ := os.ReadFile(filepath.Join(shared, "b.txt")); string(got) != "bbbbb" {
+		t.Errorf("b.txt = %q", got)
+	}
+
+	// A missing file or a folder fails before anything is sent.
+	if _, err := c.UploadFiles([]string{a, filepath.Join(t.TempDir(), "nope")}, "", nil); err == nil {
+		t.Error("missing file accepted")
+	}
+	if _, err := c.UploadFiles([]string{a, t.TempDir()}, "", nil); err == nil {
+		t.Error("folder accepted")
+	}
+	if _, err := c.UploadFiles(nil, "", nil); err == nil {
+		t.Error("empty list accepted")
+	}
+	if n := len(entries(t, shared)); n != 2 {
+		t.Errorf("shared has %d entries, want 2", n)
+	}
+}

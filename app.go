@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
 	"time"
 
@@ -168,20 +169,38 @@ func (a *App) DownloadFolder(rel string) (folderResult, error) {
 // CancelDownload aborts the download or upload in progress, if any.
 func (a *App) CancelDownload() { a.client.CancelTransfer() }
 
-// UploadFile asks for a local file and sends it into the remote folder rel. It returns the
-// path the server saved it under, or "" if the user cancels the picker.
-// Progress is emitted as "upload-progress" events: {path, done, total}.
-func (a *App) UploadFile(rel string) (string, error) {
-	local, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "Select a file to upload"})
-	if err != nil || local == "" {
-		return "", err
+// UploadFiles asks for one or more local files and sends them, one after another, into the
+// remote folder rel. It returns the paths the server saved them under, or nothing if the
+// user cancels the picker. Progress across all files is emitted as "upload-progress"
+// events: {path, done, total}.
+func (a *App) UploadFiles(rel string) ([]string, error) {
+	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "Select files to upload"})
+	if err != nil || len(paths) == 0 {
+		return []string{}, err
 	}
-	name := filepath.Base(local)
-	return a.client.Upload(local, rel, core.ProgressFunc(func(done, total int64) {
+	return a.UploadPaths(rel, paths)
+}
+
+// UploadPaths sends the given local files (e.g. dropped onto the window) into the remote
+// folder rel, like UploadFiles.
+func (a *App) UploadPaths(rel string, paths []string) ([]string, error) {
+	label := uploadLabel(paths)
+	saved, err := a.client.UploadFiles(paths, rel, core.ProgressFunc(func(done, total int64) {
 		runtime.EventsEmit(a.ctx, "upload-progress", map[string]any{
-			"path": name, "done": done, "total": total,
+			"path": label, "done": done, "total": total,
 		})
 	}))
+	if saved == nil {
+		saved = []string{}
+	}
+	return saved, err
+}
+
+func uploadLabel(paths []string) string {
+	if len(paths) == 1 {
+		return filepath.Base(paths[0])
+	}
+	return fmt.Sprintf("%d files", len(paths))
 }
 
 func (a *App) GetSaveDir() string { return a.cfg.SaveDir() }

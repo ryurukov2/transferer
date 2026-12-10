@@ -94,6 +94,10 @@ export function Stop() {
   return window['go']['main']['App']['Stop']();
 }
 
-export function UploadFile(arg1) {
-  return window['go']['main']['App']['UploadFile'](arg1);
+export function UploadFiles(arg1) {
+  return window['go']['main']['App']['UploadFiles'](arg1);
+}
+
+export function UploadPaths(arg1, arg2) {
+  return window['go']['main']['App']['UploadPaths'](arg1, arg2);
 }

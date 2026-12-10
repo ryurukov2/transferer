@@ -83,6 +83,9 @@ type args struct {
 	Name      string   `json:"name"`
 	Data      string   `json:"data"` // base64 chunk for StageUpload
 	First     bool     `json:"first"`
+	Base      int64    `json:"base"`  // UploadStaged: bytes of earlier files in the same batch
+	Total     int64    `json:"total"` // UploadStaged: size of the whole batch (0: just this file)
+	Label     string   `json:"label"` // UploadStaged: progress label for the batch
 	TimeoutMs int64    `json:"timeoutMs"`
 	Networks  []string `json:"networks"`
 }
@@ -188,7 +191,7 @@ func (a *App) dispatch(method string, p args) (any, error) {
 	case "StageUpload":
 		return nil, a.stageUpload(p.ID, p.Name, p.Data, p.First)
 	case "UploadStaged":
-		return a.uploadStaged(p.ID, p.Name, p.Path)
+		return a.uploadStaged(p)
 	case "DiscardStaged":
 		return nil, a.discardStaged(p.ID)
 	}
@@ -266,16 +269,31 @@ func (a *App) stageUpload(id, name, chunk string, first bool) error {
 }
 
 // uploadStaged sends a staged file into remoteDir and deletes the staged copy.
-func (a *App) uploadStaged(id, name, remoteDir string) (string, error) {
-	src, err := a.stagedPath(id, name)
+// When the file is part of a batch (p.Total > 0), progress covers the whole batch.
+func (a *App) uploadStaged(p args) (string, error) {
+	src, err := a.stagedPath(p.ID, p.Name)
 	if err != nil {
 		return "", err
 	}
-	defer a.discardStaged(id)
+	defer a.discardStaged(p.ID)
 	if _, err := os.Stat(src); err != nil {
 		return "", errors.New("nothing staged to upload")
 	}
-	return a.client.Upload(src, remoteDir, a.progress("upload-progress", name))
+	return a.client.Upload(src, p.Path, a.batchProgress(p.Name, p))
+}
+
+// batchProgress reports "upload-progress" for one file, or for its batch when p.Total > 0.
+func (a *App) batchProgress(name string, p args) core.ProgressHandler {
+	if p.Total <= 0 {
+		return a.progress("upload-progress", name)
+	}
+	label := p.Label
+	if label == "" {
+		label = name
+	}
+	return core.ProgressFunc(func(done, _ int64) {
+		a.emit("upload-progress", map[string]any{"path": label, "done": p.Base + done, "total": p.Total})
+	})
 }
 
 func checkDir(dir string) error {

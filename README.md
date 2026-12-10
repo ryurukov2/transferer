@@ -25,7 +25,7 @@ Both computers need to be on the same network, and the firewall must allow **UDP
 1. On the computer with the files: **Share files**, pick the folder and start sharing.
 2. On the other computer: **Receive files**. Servers on the network show up within a couple of seconds; pick one.
 3. Browse and download. Received files go to the save folder (changeable in the app).
-4. To send a file the other way, open the target folder and click **Upload file** (the sharing computer must have **Allow uploads** on).
+4. To send files the other way, open the target folder and click **Upload files** (pick one or several) or, on desktop, drop files onto the window (the sharing computer must have **Allow uploads** on). Several files are sent one after another with one progress bar and one Cancel.
 
 ## Build from source
 
@@ -54,7 +54,7 @@ Build a debug APK (needs Go, Node, the Android SDK + NDK, JDK 21 and
 ```
 
 What works: sharing (with uploads and pairing), discovering computers, browsing, downloading
-files and folders, and uploading a file picked on the phone.
+files and folders, and uploading files picked on the phone.
 
 Limits for now:
 - The app must stay open while sharing or transferring (no background service yet).

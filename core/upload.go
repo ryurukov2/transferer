@@ -168,9 +168,62 @@ func (f *failWriter) Write(b []byte) (int, error) {
 // shared folder; "" for the shared folder itself) and returns the path the server saved it
 // under, which may have a " (1)" suffix. progress (which may be nil) is told periodically.
 func (c *Client) Upload(localPath, remoteDir string, progress ProgressHandler) (string, error) {
-	if remoteDir != "" && !filepath.IsLocal(filepath.FromSlash(remoteDir)) {
-		return "", fmt.Errorf("invalid folder %q", remoteDir)
+	saved, err := c.UploadFiles([]string{localPath}, remoteDir, progress)
+	if err != nil {
+		return "", err
 	}
+	return saved[0], nil
+}
+
+// UploadFiles sends several local files into remoteDir, one after another, and returns the
+// paths the server saved them under. progress (which may be nil) is told the bytes sent
+// across all files. Every path is checked before anything is sent; the first failure (or a
+// cancel) stops the batch and returns the paths saved so far together with the error.
+func (c *Client) UploadFiles(localPaths []string, remoteDir string, progress ProgressHandler) ([]string, error) {
+	if remoteDir != "" && !filepath.IsLocal(filepath.FromSlash(remoteDir)) {
+		return nil, fmt.Errorf("invalid folder %q", remoteDir)
+	}
+	if len(localPaths) == 0 {
+		return nil, errors.New("no files to upload")
+	}
+	var total int64
+	sizes := make([]int64, len(localPaths))
+	for i, p := range localPaths {
+		info, err := os.Stat(p)
+		if err != nil {
+			return nil, err
+		}
+		if info.IsDir() {
+			return nil, fmt.Errorf("folders can't be uploaded (%s)", filepath.Base(p))
+		}
+		sizes[i] = info.Size()
+		total += info.Size()
+	}
+	if progress == nil {
+		progress = ProgressFunc(func(int64, int64) {})
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer c.beginTransfer()()
+
+	var saved []string
+	var base int64
+	for i, p := range localPaths {
+		name, err := c.uploadLocked(p, remoteDir, ProgressFunc(func(done, _ int64) {
+			progress.OnProgress(base+done, total)
+		}))
+		if err != nil {
+			return saved, err
+		}
+		saved = append(saved, name)
+		base += sizes[i]
+	}
+	progress.OnProgress(total, total)
+	return saved, nil
+}
+
+func (c *Client) uploadLocked(localPath, remoteDir string, progress ProgressHandler) (string, error) {
 	file, err := os.Open(localPath)
 	if err != nil {
 		return "", err
@@ -185,10 +238,6 @@ func (c *Client) Upload(localPath, remoteDir string, progress ProgressHandler) (
 	}
 	rel := path.Join(remoteDir, filepath.Base(localPath))
 
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	defer c.beginTransfer()()
-
 	if _, err := c.request(fmt.Sprintf("UPLOAD:%d:%s", info.Size(), rel), "READY"); err != nil {
 		if err.Error() == "unknown request" { // servers before uploads existed
 			return "", ErrUploadUnsupported
@@ -196,9 +245,6 @@ func (c *Client) Upload(localPath, remoteDir string, progress ProgressHandler) (
 		return "", err
 	}
 
-	if progress == nil {
-		progress = ProgressFunc(func(int64, int64) {})
-	}
 	pw := &progressWriter{w: c.conn, total: info.Size(), report: progress}
 	if _, err := io.CopyN(pw, file, info.Size()); err != nil {
 		cancelled := c.wasCancelled()
