@@ -3,6 +3,10 @@ package dev.ryurukov.transferer;
 import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.LinkAddress;
+import android.net.LinkProperties;
+import android.net.Network;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
@@ -17,6 +21,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
+import java.net.Inet4Address;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -65,6 +70,9 @@ public class TransfererPlugin extends Plugin implements dev.ryurukov.mobile.List
                 lock.acquire();
             }
             try {
+                if ("DiscoverServers".equals(method) || "GetLocalAddresses".equals(method) || "Start".equals(method)) {
+                    app.call("SetNetworks", networks());
+                }
                 String json = app.call(method, args.toString());
                 JSONArray wrapped = new JSONArray("[" + json + "]");
                 JSObject ret = new JSObject();
@@ -76,6 +84,28 @@ public class TransfererPlugin extends Plugin implements dev.ryurukov.mobile.List
                 if (lock != null) lock.release();
             }
         });
+    }
+
+    // Android 11+ won't let Go list network interfaces, so pass the active network's IPv4
+    // addresses in as {"networks": ["192.168.1.5/24"]}. Empty means Go falls back to
+    // the 255.255.255.255 broadcast.
+    private String networks() {
+        JSONArray list = new JSONArray();
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getContext().getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network net = cm.getActiveNetwork();
+            LinkProperties props = net == null ? null : cm.getLinkProperties(net);
+            if (props != null) {
+                for (LinkAddress la : props.getLinkAddresses()) {
+                    if (la.getAddress() instanceof Inet4Address) {
+                        list.put(la.getAddress().getHostAddress() + "/" + la.getPrefixLength());
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        JSObject o = new JSObject();
+        o.put("networks", list);
+        return o.toString();
     }
 
     // "All files access" lets the user share or save to any folder with plain paths.

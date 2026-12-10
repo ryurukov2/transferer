@@ -75,15 +75,16 @@ func (a *App) progress(event, path string) core.ProgressHandler {
 
 // args is the union of every method's arguments.
 type args struct {
-	Path      string `json:"path"`
-	Addr      string `json:"addr"`
-	Code      string `json:"code"`
-	On        bool   `json:"on"`
-	ID        string `json:"id"` // upload id for StageUpload / UploadStaged / DiscardStaged
-	Name      string `json:"name"`
-	Data      string `json:"data"` // base64 chunk for StageUpload
-	First     bool   `json:"first"`
-	TimeoutMs int64  `json:"timeoutMs"`
+	Path      string   `json:"path"`
+	Addr      string   `json:"addr"`
+	Code      string   `json:"code"`
+	On        bool     `json:"on"`
+	ID        string   `json:"id"` // upload id for StageUpload / UploadStaged / DiscardStaged
+	Name      string   `json:"name"`
+	Data      string   `json:"data"` // base64 chunk for StageUpload
+	First     bool     `json:"first"`
+	TimeoutMs int64    `json:"timeoutMs"`
+	Networks  []string `json:"networks"`
 }
 
 // Call runs method with JSON arguments and returns its JSON-encoded result ("null" when
@@ -111,6 +112,9 @@ func (a *App) dispatch(method string, p args) (any, error) {
 	case "Stop":
 		a.server.Stop()
 		a.client.Close()
+		return nil, nil
+	case "SetNetworks":
+		core.SetNetworks(p.Networks)
 		return nil, nil
 	case "GetLocalAddresses":
 		return core.LocalAddresses(), nil

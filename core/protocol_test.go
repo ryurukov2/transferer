@@ -234,3 +234,28 @@ func TestVeryLongLine(t *testing.T) {
 		t.Errorf("connection still open after an oversized request: %v", err)
 	}
 }
+
+func TestSetNetworks(t *testing.T) {
+	t.Cleanup(func() { SetNetworks(nil) })
+	SetNetworks([]string{"192.168.1.5/24", "bad", "fe80::1/64", "127.0.0.1/8", "10.0.0.7/8"})
+	got := LocalAddresses()
+	want := []string{"192.168.1.5:8888", "10.0.0.7:8888"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("LocalAddresses() = %v, want %v", got, want)
+	}
+	nets, _ := localNetworks()
+	if b := broadcastAddr(nets[0]).String(); b != "192.168.1.255" {
+		t.Fatalf("broadcast = %s, want 192.168.1.255", b)
+	}
+	SetNetworks(nil)
+	if nets, err := localNetworks(); err == nil && len(nets) > 0 && nets[0].IP.Equal(net.ParseIP("192.168.1.5")) {
+		t.Fatal("SetNetworks(nil) did not clear the override")
+	}
+}
+
+func TestLimitedBroadcastFallback(t *testing.T) {
+	n := &net.IPNet{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)}
+	if b := broadcastAddr(n).String(); b != "255.255.255.255" {
+		t.Fatalf("fallback broadcast = %s", b)
+	}
+}

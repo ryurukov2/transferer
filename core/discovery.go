@@ -13,8 +13,10 @@ import (
 // returns the sorted, de-duplicated "ip:port" addresses of servers that replied.
 func DiscoverServers(timeout time.Duration) ([]string, error) {
 	networks, err := localNetworks()
-	if err != nil {
-		return nil, err
+	if err != nil || len(networks) == 0 {
+		// Interfaces can't be listed (Android 11+ blocks it for apps): fall back to the
+		// limited broadcast 255.255.255.255, which reaches the local network all the same.
+		networks = []*net.IPNet{{IP: net.IPv4zero.To4(), Mask: net.CIDRMask(0, 32)}}
 	}
 
 	var (
@@ -94,8 +96,37 @@ func LocalAddresses() []string {
 	return addrs
 }
 
-// localNetworks returns the IPv4 networks of all interfaces that are up and not loopback.
+var (
+	overrideMu sync.Mutex
+	override   []*net.IPNet
+)
+
+// SetNetworks replaces interface discovery with the given IPv4 CIDRs ("192.168.1.5/24").
+// Platforms that can't list interfaces themselves (Android) pass them in; nil clears it.
+// Invalid or non-IPv4 entries are ignored.
+func SetNetworks(cidrs []string) {
+	var nets []*net.IPNet
+	for _, c := range cidrs {
+		ip, n, err := net.ParseCIDR(c)
+		if err != nil || ip.To4() == nil || ip.IsLoopback() {
+			continue
+		}
+		nets = append(nets, &net.IPNet{IP: ip.To4(), Mask: n.Mask[len(n.Mask)-4:]})
+	}
+	overrideMu.Lock()
+	override = nets
+	overrideMu.Unlock()
+}
+
+// localNetworks returns the IPv4 networks of all interfaces that are up and not loopback
+// (or the ones set with SetNetworks).
 func localNetworks() ([]*net.IPNet, error) {
+	overrideMu.Lock()
+	nets := override
+	overrideMu.Unlock()
+	if len(nets) > 0 {
+		return nets, nil
+	}
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil, err
