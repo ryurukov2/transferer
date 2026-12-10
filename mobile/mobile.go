@@ -46,6 +46,7 @@ func New(configPath, defaultDir, cacheDir string, l Listener) *App {
 		stageDir: filepath.Join(cacheDir, "upload"),
 		appDir:   defaultDir,
 	}
+	os.RemoveAll(a.stageDir) // leftovers from uploads abandoned in an earlier run
 	a.server.SetAllowUploads(cfg.AllowUploads())
 	a.server.SetRequirePairing(cfg.RequirePairing())
 	a.server.SetActivityHandler(activityForwarder{a})
@@ -78,6 +79,7 @@ type args struct {
 	Addr      string `json:"addr"`
 	Code      string `json:"code"`
 	On        bool   `json:"on"`
+	ID        string `json:"id"` // upload id for StageUpload / UploadStaged / DiscardStaged
 	Name      string `json:"name"`
 	Data      string `json:"data"` // base64 chunk for StageUpload
 	First     bool   `json:"first"`
@@ -180,9 +182,11 @@ func (a *App) dispatch(method string, p args) (any, error) {
 	case "ListFolders":
 		return listFolders(p.Path)
 	case "StageUpload":
-		return nil, a.stageUpload(p.Name, p.Data, p.First)
+		return nil, a.stageUpload(p.ID, p.Name, p.Data, p.First)
 	case "UploadStaged":
-		return a.uploadStaged(p.Name, p.Path)
+		return a.uploadStaged(p.ID, p.Name, p.Path)
+	case "DiscardStaged":
+		return nil, a.discardStaged(p.ID)
 	}
 	return nil, fmt.Errorf("unknown method %q", method)
 }
@@ -197,17 +201,41 @@ func orEmpty(files []core.FileData, err error) (any, error) {
 	return files, nil
 }
 
-// stagedPath returns where the picked file name is assembled, refusing names with folders.
-func (a *App) stagedPath(name string) (string, error) {
+// stagedPath returns where upload id assembles the picked file name. Each upload gets its own
+// folder, so two picks of files with the same name don't mix.
+func (a *App) stagedPath(id, name string) (string, error) {
+	if !validID(id) {
+		return "", fmt.Errorf("invalid upload id %q", id)
+	}
 	if name == "" || name != filepath.Base(name) || !filepath.IsLocal(name) {
 		return "", fmt.Errorf("invalid file name %q", name)
 	}
-	return filepath.Join(a.stageDir, name), nil
+	return filepath.Join(a.stageDir, id, name), nil
+}
+
+func validID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for _, r := range id {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// discardStaged removes whatever upload id staged (after a failure or cancel).
+func (a *App) discardStaged(id string) error {
+	if !validID(id) {
+		return fmt.Errorf("invalid upload id %q", id)
+	}
+	return os.RemoveAll(filepath.Join(a.stageDir, id))
 }
 
 // stageUpload appends a base64 chunk of a file picked in the WebView; first starts the file over.
-func (a *App) stageUpload(name, chunk string, first bool) error {
-	dest, err := a.stagedPath(name)
+func (a *App) stageUpload(id, name, chunk string, first bool) error {
+	dest, err := a.stagedPath(id, name)
 	if err != nil {
 		return err
 	}
@@ -217,7 +245,7 @@ func (a *App) stageUpload(name, chunk string, first bool) error {
 	}
 	flags := os.O_WRONLY | os.O_CREATE | os.O_APPEND
 	if first {
-		if err := os.MkdirAll(a.stageDir, 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 			return err
 		}
 		flags |= os.O_TRUNC
@@ -234,12 +262,12 @@ func (a *App) stageUpload(name, chunk string, first bool) error {
 }
 
 // uploadStaged sends a staged file into remoteDir and deletes the staged copy.
-func (a *App) uploadStaged(name, remoteDir string) (string, error) {
-	src, err := a.stagedPath(name)
+func (a *App) uploadStaged(id, name, remoteDir string) (string, error) {
+	src, err := a.stagedPath(id, name)
 	if err != nil {
 		return "", err
 	}
-	defer os.Remove(src)
+	defer a.discardStaged(id)
 	if _, err := os.Stat(src); err != nil {
 		return "", errors.New("nothing staged to upload")
 	}

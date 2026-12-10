@@ -91,27 +91,52 @@ func TestErrors(t *testing.T) {
 
 func TestStageUpload(t *testing.T) {
 	a, _ := newTestApp(t)
-	chunk := func(s string, first bool) map[string]any {
-		return map[string]any{"name": "x.bin", "data": base64.StdEncoding.EncodeToString([]byte(s)), "first": first}
+	chunk := func(id, s string, first bool) map[string]any {
+		return map[string]any{"id": id, "name": "x.bin", "data": base64.StdEncoding.EncodeToString([]byte(s)), "first": first}
 	}
-	call(t, a, "StageUpload", chunk("old", true))
-	call(t, a, "StageUpload", chunk("hel", true)) // first restarts the file
-	call(t, a, "StageUpload", chunk("lo", false))
-	data, err := os.ReadFile(filepath.Join(a.stageDir, "x.bin"))
+	call(t, a, "StageUpload", chunk("u1", "old", true))
+	call(t, a, "StageUpload", chunk("u1", "hel", true)) // first restarts the file
+	call(t, a, "StageUpload", chunk("u1", "lo", false))
+	call(t, a, "StageUpload", chunk("u2", "other", true)) // same name, separate upload
+	data, err := os.ReadFile(filepath.Join(a.stageDir, "u1", "x.bin"))
 	if err != nil || string(data) != "hello" {
 		t.Fatalf("staged = %q, %v", data, err)
 	}
 	for _, name := range []string{"", "../x", "a/b", ".."} {
-		if _, err := a.Call("StageUpload", `{"name":"`+name+`","data":"","first":true}`); err == nil {
+		if _, err := a.Call("StageUpload", `{"id":"u3","name":"`+name+`","data":"","first":true}`); err == nil {
 			t.Fatalf("name %q accepted", name)
 		}
 	}
+	for _, id := range []string{"", "..", "a/b", "../u1"} {
+		if _, err := a.Call("StageUpload", `{"id":"`+id+`","name":"x.bin","data":"","first":true}`); err == nil {
+			t.Fatalf("id %q accepted", id)
+		}
+		if _, err := a.Call("DiscardStaged", `{"id":"`+id+`"}`); err == nil {
+			t.Fatalf("discard id %q accepted", id)
+		}
+	}
 	// Not connected: the upload fails but the staged copy is still removed.
-	if _, err := a.Call("UploadStaged", `{"name":"x.bin"}`); err == nil {
+	if _, err := a.Call("UploadStaged", `{"id":"u1","name":"x.bin"}`); err == nil {
 		t.Fatal("expected upload without connection to fail")
 	}
-	if _, err := os.Stat(filepath.Join(a.stageDir, "x.bin")); !os.IsNotExist(err) {
-		t.Fatalf("staged file kept: %v", err)
+	if _, err := os.Stat(filepath.Join(a.stageDir, "u1")); !os.IsNotExist(err) {
+		t.Fatalf("staged upload kept: %v", err)
+	}
+	call(t, a, "DiscardStaged", map[string]any{"id": "u2"})
+	if _, err := os.Stat(filepath.Join(a.stageDir, "u2")); !os.IsNotExist(err) {
+		t.Fatalf("discarded upload kept: %v", err)
+	}
+}
+
+func TestStartupClearsStaging(t *testing.T) {
+	root := t.TempDir()
+	cache := filepath.Join(root, "cache")
+	left := filepath.Join(cache, "upload", "old", "x.bin")
+	os.MkdirAll(filepath.Dir(left), 0o755)
+	os.WriteFile(left, []byte("partial"), 0o644)
+	New("", root, cache, nil)
+	if _, err := os.Stat(filepath.Join(cache, "upload")); !os.IsNotExist(err) {
+		t.Fatalf("leftover staging kept: %v", err)
 	}
 }
 

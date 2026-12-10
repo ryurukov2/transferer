@@ -29,17 +29,36 @@ const call =
     return nativeCall(name, Object.fromEntries(argNames.map((n, i) => [n, args[i]])));
   };
 
+// Like call, for methods only the Android backend has; rejects cleanly on desktop.
+const androidOnly = (name, argNames = [], android) => {
+  const native = call(name, argNames, android);
+  return (...args) =>
+    isWails() ? Promise.reject(new Error(`${name} is only available on Android`)) : native(...args);
+};
+
 const desktopOnly = (name) => () => Promise.reject(new Error(`${name} is not available on Android yet`));
 
 // UploadFile on Android: pick a file in the WebView, stream it to Go in base64 chunks,
 // then upload the staged copy. Resolves "" if the picker is cancelled.
 const CHUNK = 512 * 1024;
+// Resolves with the picked file, or null if the picker is closed. The input's "cancel" event
+// needs WebView 113+, so as a fallback: when the window regains focus and no file arrives
+// shortly after, treat it as cancelled.
 function pickFile() {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
-    input.onchange = () => resolve(input.files?.[0] ?? null);
-    input.oncancel = () => resolve(null);
+    let done = false;
+    const finish = (file) => {
+      if (done) return;
+      done = true;
+      window.removeEventListener("focus", onFocus);
+      resolve(file);
+    };
+    const onFocus = () => setTimeout(() => !input.files?.length && finish(null), 1000);
+    input.onchange = () => finish(input.files?.[0] ?? null);
+    input.oncancel = () => finish(null);
+    window.addEventListener("focus", onFocus);
     input.click();
   });
 }
@@ -51,14 +70,33 @@ function toBase64(blob) {
     reader.readAsDataURL(blob);
   });
 }
+// Set by CancelDownload: staging happens in JS, before Go's transfer starts.
+let stagingCancelled = false;
+const progressListeners = new Set(); // "upload-progress" subscribers, also told about staging
+const cancelledError = () => new Error("transfer cancelled"); // same message as core.ErrCancelled
+let uploadSeq = 0;
+
 async function uploadFromWebView(folder) {
   const file = await pickFile();
   if (!file) return "";
-  for (let off = 0; off === 0 || off < file.size; off += CHUNK) {
-    const data = await toBase64(file.slice(off, off + CHUNK));
-    await nativeCall("StageUpload", { name: file.name, data, first: off === 0 });
+  const id = `${Date.now()}-${++uploadSeq}`;
+  stagingCancelled = false;
+  try {
+    for (let off = 0; off === 0 || off < file.size; off += CHUNK) {
+      if (stagingCancelled) throw cancelledError();
+      const data = await toBase64(file.slice(off, off + CHUNK));
+      await nativeCall("StageUpload", { id, name: file.name, data, first: off === 0 });
+      // The bar fills once while staging, then again as Go sends the file.
+      progressListeners.forEach((cb) =>
+        cb({ path: file.name, done: Math.min(off + CHUNK, file.size), total: file.size }),
+      );
+    }
+    if (stagingCancelled) throw cancelledError();
+  } catch (err) {
+    nativeCall("DiscardStaged", { id }).catch(() => {});
+    throw err;
   }
-  return nativeCall("UploadStaged", { name: file.name, path: folder });
+  return nativeCall("UploadStaged", { id, name: file.name, path: folder }); // removes the staged copy
 }
 
 // Server mode
@@ -76,15 +114,20 @@ export const SetRequirePairing = call("SetRequirePairing", ["on"]);
 export const GetPairingCode = call("GetPairingCode");
 
 // Android only: set a folder chosen in the in-app folder chooser (desktop uses Select*Dir).
-export const SetSharedDir = call("SetSharedDir", ["path"]);
-export const SetSaveDir = call("SetSaveDir", ["path"]);
+export const SetSharedDir = androidOnly("SetSharedDir", ["path"]);
+export const SetSaveDir = androidOnly("SetSaveDir", ["path"]);
 // Android only: folders inside path ({path, parent, folders}), and the app's own folder.
-export const ListFolders = call("ListFolders", ["path"]);
-export const GetAppDir = call("GetAppDir");
+export const ListFolders = androidOnly("ListFolders", ["path"]);
+export const GetAppDir = androidOnly("GetAppDir");
 // Android only: "All files access", needed for folders outside the app's own folder.
-// RequestAllFilesAccess opens the system settings on Android 11+; check again on resume.
-export const HasAllFilesAccess = () => Plugin.hasAllFilesAccess().then((r) => r.granted);
-export const RequestAllFilesAccess = () => Plugin.requestAllFilesAccess().then((r) => r.granted);
+// On Android 11+ RequestAllFilesAccess only opens the system settings and so resolves false
+// by design; check again with HasAllFilesAccess when the app resumes.
+export const HasAllFilesAccess = androidOnly("HasAllFilesAccess", [], () =>
+  Plugin.hasAllFilesAccess().then((r) => r.granted),
+);
+export const RequestAllFilesAccess = androidOnly("RequestAllFilesAccess", [], () =>
+  Plugin.requestAllFilesAccess().then((r) => r.granted),
+);
 
 // Client mode
 export const DiscoverServers = call("DiscoverServers");
@@ -95,7 +138,11 @@ export const ListRemoteFiles = call("ListRemoteFiles", ["path"]);
 export const DownloadFile = call("DownloadFile", ["path"]);
 export const DownloadFolder = call("DownloadFolder", ["path"]);
 export const UploadFile = call("UploadFile", [], uploadFromWebView);
-export const CancelDownload = call("CancelDownload"); // cancels uploads too
+// Cancels uploads too, including a file still being staged on Android.
+export const CancelDownload = call("CancelDownload", [], () => {
+  stagingCancelled = true;
+  return nativeCall("CancelDownload");
+});
 export const GetSaveDir = call("GetSaveDir");
 export const OpenSaveDir = call("OpenSaveDir", [], desktopOnly("Opening folders"));
 export const SelectSaveDir = call("SelectSaveDir", [], desktopOnly("Choosing a folder"));
@@ -110,7 +157,9 @@ let warnedEvents = false;
 export function EventsOn(event, callback) {
   if (isNative()) {
     const handle = Plugin.addListener(event, callback);
+    if (event === "upload-progress") progressListeners.add(callback);
     return () => {
+      progressListeners.delete(callback);
       handle.then((h) => h.remove());
     };
   }
