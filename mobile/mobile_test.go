@@ -187,3 +187,18 @@ func TestFolders(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryCalls(t *testing.T) {
+	a, _ := newTestApp(t)
+	if got := call(t, a, "GetHistory", nil); got != "[]" {
+		t.Errorf("GetHistory = %s", got)
+	}
+	a.history.Record("download", "file", "a.txt", "1.2.3.4:8888", "", 3, nil)
+	if got := call(t, a, "GetHistory", nil); !strings.Contains(got, `"name":"a.txt"`) {
+		t.Errorf("GetHistory = %s", got)
+	}
+	call(t, a, "ClearHistory", nil)
+	if got := call(t, a, "GetHistory", nil); got != "[]" {
+		t.Errorf("after clear = %s", got)
+	}
+}

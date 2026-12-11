@@ -20,7 +20,7 @@ function ModeCard({ icon, title, description, accent, onClick, busy }) {
   );
 }
 
-function Home({ onShare, onReceive, starting }) {
+function Home({ onShare, onReceive, onHistory, starting, children }) {
   return (
     <div className="flex h-full flex-col items-center justify-center overflow-y-auto px-4 py-6 md:px-6">
       <h1 className="text-3xl font-bold tracking-tight text-white">Transferer</h1>
@@ -43,6 +43,14 @@ function Home({ onShare, onReceive, starting }) {
           onClick={onReceive}
         />
       </div>
+      <button
+        type="button"
+        onClick={onHistory}
+        className="mt-6 rounded-lg px-3 py-1.5 text-sm text-slate-400 hover:bg-slate-900 hover:text-slate-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-400"
+      >
+        Transfer history
+      </button>
+      {children}
     </div>
   );
 }

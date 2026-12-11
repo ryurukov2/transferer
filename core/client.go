@@ -34,6 +34,7 @@ type Client struct {
 	mu     sync.Mutex
 	conn   net.Conn
 	reader *bufio.Reader
+	addr   string // last address passed to Connect
 
 	// cancelMu guards the fields used to abort a transfer from another goroutine.
 	cancelMu  sync.Mutex
@@ -49,8 +50,15 @@ func (c *Client) Connect(addr string) error {
 	if err != nil {
 		return fmt.Errorf("could not connect to %s: %w", addr, err)
 	}
-	c.conn, c.reader = conn, bufio.NewReader(conn)
+	c.conn, c.reader, c.addr = conn, bufio.NewReader(conn), addr
 	return nil
+}
+
+// Addr returns the address of the server last connected to ("" if none).
+func (c *Client) Addr() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.addr
 }
 
 func (c *Client) Close() {

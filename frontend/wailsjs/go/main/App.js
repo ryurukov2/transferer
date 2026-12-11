@@ -6,6 +6,10 @@ export function CancelDownload() {
   return window['go']['main']['App']['CancelDownload']();
 }
 
+export function ClearHistory() {
+  return window['go']['main']['App']['ClearHistory']();
+}
+
 export function Connect(arg1) {
   return window['go']['main']['App']['Connect'](arg1);
 }
@@ -24,6 +28,10 @@ export function DownloadFolder(arg1) {
 
 export function GetAllowUploads() {
   return window['go']['main']['App']['GetAllowUploads']();
+}
+
+export function GetHistory() {
+  return window['go']['main']['App']['GetHistory']();
 }
 
 export function GetLocalAddresses() {
@@ -56,6 +64,10 @@ export function ListRemoteFiles(arg1) {
 
 export function ListSharedFiles(arg1) {
   return window['go']['main']['App']['ListSharedFiles'](arg1);
+}
+
+export function OpenHistoryFolder(arg1) {
+  return window['go']['main']['App']['OpenHistoryFolder'](arg1);
 }
 
 export function OpenSaveDir() {

@@ -11,6 +11,7 @@ Built with **Go** and **[Wails](https://wails.io)** (a Go backend with a React +
 - **Uploads (opt-in)**: the sharing computer can tick **Allow uploads** (off by default, remembered) so others can send files into the shared folder.
 - **Pairing code (opt-in)**: the sharing computer can tick **Require pairing code** (off by default, remembered); it then shows a 6-digit code, new each time sharing starts, that other computers must enter before they can browse.
 - **Progress and cancel** for downloads and uploads; files never overwrite each other (`report.pdf` becomes `report (1).pdf`).
+- **Transfer history**: the last 50 transfers (downloads, uploads, and files others fetched from or sent to you while sharing) with time, peer, size and result (done, cancelled, failed); on desktop **Open folder** jumps to a download. Kept in `history.json` next to the settings (`~/.config/transferer/` on Linux, the app's private storage on Android); **Clear history** empties it.
 - **Your folders**: choose which folder to share and where received files go; both are remembered between launches.
 - **Safe paths**: every requested path is resolved inside the shared folder, so a client can't read anything outside it.
 
@@ -94,6 +95,7 @@ The protocol is plain text over a single TCP connection, small enough to impleme
 | `core/server.go` | UDP discovery replies, TCP request handling, streaming files |
 | `core/client.go` | requests and downloads with progress and cancel |
 | `core/upload.go` | uploads: client sending and server receiving (temp file, no overwrite) |
+| `core/history.go` | transfer history (last 50, JSON file) |
 | `core/folder.go` | recursive folder downloads |
 | `core/pairing.go` | optional pairing code: generation, checking, client `PAIR` |
 | `core/discovery.go` | discovery broadcast per network interface, local addresses |

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"os"
+	"path"
 	"path/filepath"
 	"time"
 
@@ -29,10 +31,11 @@ func toFileData(files []core.FileData, err error) ([]fileData, error) {
 // App is bound to the frontend; its exported methods are callable from JavaScript.
 // Methods that return an error reject the JS promise with the error message.
 type App struct {
-	ctx    context.Context
-	cfg    *core.Config
-	server *core.Server
-	client *core.Client
+	ctx     context.Context
+	cfg     *core.Config
+	server  *core.Server
+	client  *core.Client
+	history *core.History
 }
 
 func NewApp() *App {
@@ -41,9 +44,10 @@ func NewApp() *App {
 	server.SetAllowUploads(cfg.AllowUploads())
 	server.SetRequirePairing(cfg.RequirePairing())
 	return &App{
-		cfg:    cfg,
-		server: server,
-		client: core.NewClient(),
+		cfg:     cfg,
+		server:  server,
+		client:  core.NewClient(),
+		history: core.LoadHistoryAt(core.DefaultHistoryPath()),
 	}
 }
 
@@ -57,7 +61,8 @@ func (e activityEmitter) OnActivity(a *core.Activity) {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	// Emitted as "server-activity" events: {kind, client, path, size}.
-	a.server.SetActivityHandler(activityEmitter{ctx})
+	// Transfers served to others are also recorded in the history.
+	a.server.SetActivityHandler(core.HistoryRecorder{History: a.history, Next: activityEmitter{ctx}})
 }
 
 func (a *App) shutdown(ctx context.Context) { a.Stop() }
@@ -137,11 +142,19 @@ func (a *App) ListRemoteFiles(rel string) ([]fileData, error) {
 // DownloadFile saves the remote file at rel into the save folder and returns its local path.
 // Progress is emitted as "download-progress" events: {path, done, total}.
 func (a *App) DownloadFile(rel string) (string, error) {
-	return a.client.Download(rel, a.cfg.SaveDir(), core.ProgressFunc(func(done, total int64) {
-		runtime.EventsEmit(a.ctx, "download-progress", map[string]any{
-			"path": rel, "done": done, "total": total,
-		})
-	}))
+	progress, size := a.progress("download-progress", rel)
+	saved, err := a.client.Download(rel, a.cfg.SaveDir(), progress)
+	a.history.Record("download", "file", rel, a.client.Addr(), saved, *size, err)
+	return saved, err
+}
+
+// progress emits event as {path, done, total} and remembers the total it last saw.
+func (a *App) progress(event, label string) (core.ProgressHandler, *int64) {
+	size := new(int64)
+	return core.ProgressFunc(func(done, total int64) {
+		*size = total
+		runtime.EventsEmit(a.ctx, event, map[string]any{"path": label, "done": done, "total": total})
+	}), size
 }
 
 // folderResult is what DownloadFolder returns to the frontend.
@@ -155,11 +168,13 @@ type folderResult struct {
 // Progress across all its files is emitted as "download-progress" events: {path, done, total}.
 // On cancel, files already completed are kept.
 func (a *App) DownloadFolder(rel string) (folderResult, error) {
-	res, err := a.client.DownloadFolder(rel, a.cfg.SaveDir(), core.ProgressFunc(func(done, total int64) {
-		runtime.EventsEmit(a.ctx, "download-progress", map[string]any{
-			"path": rel, "done": done, "total": total,
-		})
-	}))
+	progress, size := a.progress("download-progress", rel)
+	res, err := a.client.DownloadFolder(rel, a.cfg.SaveDir(), progress)
+	local := ""
+	if res != nil {
+		local = res.Path
+	}
+	a.history.Record("download", "folder", rel, a.client.Addr(), local, *size, err)
 	if err != nil {
 		return folderResult{}, err
 	}
@@ -185,11 +200,13 @@ func (a *App) UploadFiles(rel string) ([]string, error) {
 // folder rel, like UploadFiles.
 func (a *App) UploadPaths(rel string, paths []string) ([]string, error) {
 	label := uploadLabel(paths)
-	saved, err := a.client.UploadFiles(paths, rel, core.ProgressFunc(func(done, total int64) {
-		runtime.EventsEmit(a.ctx, "upload-progress", map[string]any{
-			"path": label, "done": done, "total": total,
-		})
-	}))
+	progress, size := a.progress("upload-progress", label)
+	saved, err := a.client.UploadFiles(paths, rel, progress)
+	kind, name := "files", label
+	if len(paths) == 1 {
+		kind, name = "file", path.Join(rel, label)
+	}
+	a.history.Record("upload", kind, name, a.client.Addr(), "", *size, err)
 	if saved == nil {
 		saved = []string{}
 	}
@@ -201,6 +218,24 @@ func uploadLabel(paths []string) string {
 		return filepath.Base(paths[0])
 	}
 	return fmt.Sprintf("%d files", len(paths))
+}
+
+// ---- History ----
+
+// GetHistory returns the last transfers, newest first.
+func (a *App) GetHistory() []core.HistoryEntry { return a.history.Entries() }
+
+func (a *App) ClearHistory() error { return a.history.Clear() }
+
+// OpenHistoryFolder opens the folder holding local (a downloaded file or folder), or the
+// save folder when local is "" or gone.
+func (a *App) OpenHistoryFolder(local string) error {
+	if local != "" {
+		if _, err := os.Stat(local); err == nil {
+			return openInFileManager(filepath.Dir(local))
+		}
+	}
+	return openInFileManager(a.cfg.SaveDir())
 }
 
 func (a *App) GetSaveDir() string { return a.cfg.SaveDir() }

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"time"
 
@@ -28,6 +29,7 @@ type App struct {
 	cfg      *core.Config
 	server   *core.Server
 	client   *core.Client
+	history  *core.History
 	listener Listener
 	stageDir string // where picked files are assembled before uploading
 	appDir   string // the default folder, usable without storage permission
@@ -42,6 +44,7 @@ func New(configPath, defaultDir, cacheDir string, l Listener) *App {
 		cfg:      cfg,
 		server:   core.NewServer(cfg),
 		client:   core.NewClient(),
+		history:  core.LoadHistoryAt(filepath.Join(filepath.Dir(configPath), "history.json")),
 		listener: l,
 		stageDir: filepath.Join(cacheDir, "upload"),
 		appDir:   defaultDir,
@@ -49,7 +52,7 @@ func New(configPath, defaultDir, cacheDir string, l Listener) *App {
 	os.RemoveAll(a.stageDir) // leftovers from uploads abandoned in an earlier run
 	a.server.SetAllowUploads(cfg.AllowUploads())
 	a.server.SetRequirePairing(cfg.RequirePairing())
-	a.server.SetActivityHandler(activityForwarder{a})
+	a.server.SetActivityHandler(core.HistoryRecorder{History: a.history, Next: activityForwarder{a}})
 	return a
 }
 
@@ -68,9 +71,17 @@ func (a *App) emit(name string, v any) {
 }
 
 func (a *App) progress(event, path string) core.ProgressHandler {
+	h, _ := a.sizedProgress(event, path)
+	return h
+}
+
+// sizedProgress is progress that also remembers the total it last saw (for the history).
+func (a *App) sizedProgress(event, path string) (core.ProgressHandler, *int64) {
+	size := new(int64)
 	return core.ProgressFunc(func(done, total int64) {
+		*size = total
 		a.emit(event, map[string]any{"path": path, "done": done, "total": total})
-	})
+	}), size
 }
 
 // args is the union of every method's arguments.
@@ -162,9 +173,18 @@ func (a *App) dispatch(method string, p args) (any, error) {
 	case "ListRemoteFiles":
 		return orEmpty(a.client.ListFiles(p.Path))
 	case "DownloadFile":
-		return a.client.Download(p.Path, a.cfg.SaveDir(), a.progress("download-progress", p.Path))
+		progress, size := a.sizedProgress("download-progress", p.Path)
+		saved, err := a.client.Download(p.Path, a.cfg.SaveDir(), progress)
+		a.history.Record("download", "file", p.Path, a.client.Addr(), saved, *size, err)
+		return saved, err
 	case "DownloadFolder":
-		res, err := a.client.DownloadFolder(p.Path, a.cfg.SaveDir(), a.progress("download-progress", p.Path))
+		progress, size := a.sizedProgress("download-progress", p.Path)
+		res, err := a.client.DownloadFolder(p.Path, a.cfg.SaveDir(), progress)
+		local := ""
+		if res != nil {
+			local = res.Path
+		}
+		a.history.Record("download", "folder", p.Path, a.client.Addr(), local, *size, err)
 		if err != nil {
 			return nil, err
 		}
@@ -192,6 +212,10 @@ func (a *App) dispatch(method string, p args) (any, error) {
 		return nil, a.stageUpload(p.ID, p.Name, p.Data, p.First)
 	case "UploadStaged":
 		return a.uploadStaged(p)
+	case "GetHistory":
+		return a.history.Entries(), nil
+	case "ClearHistory":
+		return nil, a.history.Clear()
 	case "DiscardStaged":
 		return nil, a.discardStaged(p.ID)
 	}
@@ -279,7 +303,13 @@ func (a *App) uploadStaged(p args) (string, error) {
 	if _, err := os.Stat(src); err != nil {
 		return "", errors.New("nothing staged to upload")
 	}
-	return a.client.Upload(src, p.Path, a.batchProgress(p.Name, p))
+	saved, err := a.client.Upload(src, p.Path, a.batchProgress(p.Name, p))
+	size := int64(0)
+	if info, serr := os.Stat(src); serr == nil {
+		size = info.Size()
+	}
+	a.history.Record("upload", "file", path.Join(p.Path, p.Name), a.client.Addr(), "", size, err)
+	return saved, err
 }
 
 // batchProgress reports "upload-progress" for one file, or for its batch when p.Total > 0.

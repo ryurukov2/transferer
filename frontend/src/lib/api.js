@@ -165,6 +165,12 @@ export const GetSaveDir = call("GetSaveDir");
 export const OpenSaveDir = call("OpenSaveDir", [], desktopOnly("Opening folders"));
 export const SelectSaveDir = call("SelectSaveDir", [], desktopOnly("Choosing a folder"));
 
+// History: the last 50 transfers, newest first ({time, direction, kind, name, peer, size, result, error, local}).
+export const GetHistory = call("GetHistory");
+export const ClearHistory = call("ClearHistory");
+// Desktop only: opens the folder holding a downloaded file (the save folder if it's gone).
+export const OpenHistoryFolder = call("OpenHistoryFolder", [], desktopOnly("Opening folders"));
+
 // Error message the backend uses when the server wants a pairing code first.
 export const PAIRING_REQUIRED = "pairing required";
 

@@ -1,3 +1,36 @@
+export namespace core {
+	
+	export class HistoryEntry {
+	    time: number;
+	    direction: string;
+	    kind: string;
+	    name: string;
+	    peer: string;
+	    size: number;
+	    result: string;
+	    error?: string;
+	    local?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HistoryEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.time = source["time"];
+	        this.direction = source["direction"];
+	        this.kind = source["kind"];
+	        this.name = source["name"];
+	        this.peer = source["peer"];
+	        this.size = source["size"];
+	        this.result = source["result"];
+	        this.error = source["error"];
+	        this.local = source["local"];
+	    }
+	}
+
+}
+
 export namespace main {
 	
 	export class fileData {
