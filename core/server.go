@@ -210,9 +210,13 @@ func (s *Server) handleConn(conn net.Conn) {
 			if size, ok := s.sendFile(conn, arg); ok {
 				s.report(Activity{Kind: "download", Client: client, Path: arg, Size: size})
 			}
+		case "FETCH":
+			if size, ok := s.sendFileFrom(conn, arg, 0, -1, 0, true); ok {
+				s.report(Activity{Kind: "download", Client: client, Path: arg, Size: size})
+			}
 		case "RESUME":
-			if size, ok := s.sendResume(conn, arg); ok {
-				s.report(Activity{Kind: "download", Client: client, Path: resumePath(arg), Size: size})
+			if sent, ok := s.sendResume(conn, arg); ok {
+				s.report(Activity{Kind: "download", Client: client, Path: resumePath(arg), Size: sent})
 			}
 		case "UPLOAD":
 			if !s.receiveFile(conn, reader, idle, arg, client) {
@@ -245,12 +249,13 @@ func (s *Server) sendFileList(conn net.Conn, rel string) {
 
 // sendFile streams the file at rel and reports whether the whole file was sent.
 func (s *Server) sendFile(conn net.Conn, rel string) (int64, bool) {
-	return s.sendFileFrom(conn, rel, 0, -1)
+	return s.sendFileFrom(conn, rel, 0, -1, 0, false)
 }
 
-// sendFileFrom sends SIZE:<size> and the file's bytes from offset. With want >= 0 the file
-// must still be want bytes long, otherwise it answers ERROR:file changed.
-func (s *Server) sendFileFrom(conn net.Conn, rel string, offset, want int64) (int64, bool) {
+// sendFileFrom sends SIZE:<size> (SIZE:<size>:<mtime> with withMtime) and the file's bytes
+// from offset, returning how many bytes it sent. With want >= 0 the file must still be want
+// bytes long and modified at wantMtime (Unix nanoseconds), otherwise it answers ERROR:file changed.
+func (s *Server) sendFileFrom(conn net.Conn, rel string, offset, want, wantMtime int64, withMtime bool) (int64, bool) {
 	path, err := ResolveInside(s.dirs.SharedDir(), rel)
 	if err != nil || rel == "" {
 		sendError(conn, "invalid file path")
@@ -272,17 +277,22 @@ func (s *Server) sendFileFrom(conn net.Conn, rel string, offset, want int64) (in
 		sendError(conn, "folders can't be downloaded yet")
 		return 0, false
 	}
-	if want >= 0 && info.Size() != want {
+	mtime := info.ModTime().UnixNano()
+	if want >= 0 && (info.Size() != want || mtime != wantMtime) {
 		sendError(conn, "file changed")
 		return 0, false
 	}
 
-	fmt.Fprintf(conn, "SIZE:%d\n", info.Size())
+	if withMtime {
+		fmt.Fprintf(conn, "SIZE:%d:%d\n", info.Size(), mtime)
+	} else {
+		fmt.Fprintf(conn, "SIZE:%d\n", info.Size()) // v0.1.0 clients parse only a number here
+	}
 	if err := copyFrom(conn, file, offset); err != nil {
 		log.Printf("sending %s failed: %v", rel, err)
 		return 0, false
 	}
-	return info.Size(), true
+	return info.Size() - offset, true
 }
 
 // Idle limits: how long a client may stay silent between requests, and in the middle of an

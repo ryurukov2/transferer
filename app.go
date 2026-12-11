@@ -43,6 +43,7 @@ func NewApp() *App {
 	server := core.NewServer(cfg)
 	server.SetAllowUploads(cfg.AllowUploads())
 	server.SetRequirePairing(cfg.RequirePairing())
+	go core.CleanStalePartials(cfg.SaveDir()) // abandoned partial downloads
 	return &App{
 		cfg:     cfg,
 		server:  server,

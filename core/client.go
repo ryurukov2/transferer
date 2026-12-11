@@ -153,7 +153,7 @@ func (c *Client) beginTransfer() (end func()) {
 // A partial file is removed on failure.
 func (c *Client) downloadLocked(rel, dest string, progress ProgressHandler) error {
 	created := false
-	err := c.receiveLocked("REQUEST:"+rel, 0, func(int64) (*os.File, error) {
+	err := c.receiveLocked("REQUEST:"+rel, 0, func(int64, int64) (*os.File, error) {
 		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
 		created = err == nil
 		return f, err
@@ -164,21 +164,26 @@ func (c *Client) downloadLocked(rel, dest string, progress ProgressHandler) erro
 	return err
 }
 
-// receiveLocked sends cmd, expects SIZE:<total> and then total-offset bytes, which it writes to
-// the file open returns (given total). Callers must hold mu. When the server answers with an
+// receiveLocked sends cmd, expects SIZE:<total> (or SIZE:<total>:<mtime>) and then
+// total-offset bytes, which it writes to the file open returns (given total and mtime, 0 if absent). Callers must hold mu. When the server answers with an
 // error the connection stays usable (c.conn != nil); any failure after SIZE closes it.
-func (c *Client) receiveLocked(cmd string, offset int64, open func(total int64) (*os.File, error), progress ProgressHandler) error {
-	sizeStr, err := c.request(cmd, "SIZE:")
+func (c *Client) receiveLocked(cmd string, offset int64, open func(total, mtime int64) (*os.File, error), progress ProgressHandler) error {
+	reply, err := c.request(cmd, "SIZE:")
 	if err != nil {
 		return err
 	}
+	sizeStr, mtimeStr, hasMtime := strings.Cut(reply, ":")
 	size, err := strconv.ParseInt(sizeStr, 10, 64)
+	var mtime int64
+	if err == nil && hasMtime {
+		mtime, err = strconv.ParseInt(mtimeStr, 10, 64)
+	}
 	if err != nil || size < 0 || size < offset {
 		c.closeLocked() // the stream that follows can't be framed
 		return fmt.Errorf("invalid file size from server: %q", sizeStr)
 	}
 
-	file, err := open(size)
+	file, err := open(size, mtime)
 	if err != nil {
 		// The server is already streaming; drop the connection so it doesn't desync.
 		c.closeLocked()

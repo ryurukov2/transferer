@@ -53,6 +53,7 @@ func New(configPath, defaultDir, cacheDir string, l Listener) *App {
 	}
 	os.RemoveAll(a.stageDir) // leftovers from uploads abandoned in an earlier run
 	os.RemoveAll(a.shareDir) // files shared in an earlier run (the plugin copies new ones after New)
+	go core.CleanStalePartials(cfg.SaveDir()) // abandoned partial downloads
 	a.server.SetAllowUploads(cfg.AllowUploads())
 	a.server.SetRequirePairing(cfg.RequirePairing())
 	a.server.SetActivityHandler(core.HistoryRecorder{History: a.history, Next: activityForwarder{a}})
