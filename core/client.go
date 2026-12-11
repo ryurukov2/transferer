@@ -8,8 +8,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -137,22 +135,6 @@ func (c *Client) listLocked(rel string) ([]FileData, error) {
 	return files, nil
 }
 
-// Download fetches the remote file at rel into saveDir and returns the local path.
-// progress (which may be nil) is told periodically with the number of bytes received so far.
-func (c *Client) Download(rel, saveDir string, progress ProgressHandler) (string, error) {
-	if rel == "" || !filepath.IsLocal(filepath.FromSlash(rel)) {
-		return "", fmt.Errorf("invalid file path %q", rel)
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	defer c.beginTransfer()()
-	dest := UniquePath(saveDir, path.Base(rel))
-	if err := c.downloadLocked(rel, dest, progress); err != nil {
-		return "", err
-	}
-	return dest, nil
-}
-
 // beginTransfer makes the current connection cancellable and returns a function that ends it.
 // Callers must hold mu.
 func (c *Client) beginTransfer() (end func()) {
@@ -170,17 +152,33 @@ func (c *Client) beginTransfer() (end func()) {
 // downloadLocked fetches the remote file rel into the new file dest. Callers must hold mu.
 // A partial file is removed on failure.
 func (c *Client) downloadLocked(rel, dest string, progress ProgressHandler) error {
-	sizeStr, err := c.request("REQUEST:"+rel, "SIZE:")
+	created := false
+	err := c.receiveLocked("REQUEST:"+rel, 0, func(int64) (*os.File, error) {
+		f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		created = err == nil
+		return f, err
+	}, progress)
+	if err != nil && created {
+		os.Remove(dest)
+	}
+	return err
+}
+
+// receiveLocked sends cmd, expects SIZE:<total> and then total-offset bytes, which it writes to
+// the file open returns (given total). Callers must hold mu. When the server answers with an
+// error the connection stays usable (c.conn != nil); any failure after SIZE closes it.
+func (c *Client) receiveLocked(cmd string, offset int64, open func(total int64) (*os.File, error), progress ProgressHandler) error {
+	sizeStr, err := c.request(cmd, "SIZE:")
 	if err != nil {
 		return err
 	}
 	size, err := strconv.ParseInt(sizeStr, 10, 64)
-	if err != nil || size < 0 {
+	if err != nil || size < 0 || size < offset {
 		c.closeLocked() // the stream that follows can't be framed
 		return fmt.Errorf("invalid file size from server: %q", sizeStr)
 	}
 
-	file, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	file, err := open(size)
 	if err != nil {
 		// The server is already streaming; drop the connection so it doesn't desync.
 		c.closeLocked()
@@ -191,15 +189,17 @@ func (c *Client) downloadLocked(rel, dest string, progress ProgressHandler) erro
 	if progress == nil {
 		progress = ProgressFunc(func(int64, int64) {})
 	}
-	pw := &progressWriter{w: file, total: size, report: progress}
-	if _, err := io.CopyN(pw, c.reader, size); err != nil {
-		file.Close()
-		os.Remove(dest)
+	progress.OnProgress(offset, size)
+	pw := &progressWriter{w: file, done: offset, total: size, report: progress}
+	if _, err := io.CopyN(pw, c.reader, size-offset); err != nil {
 		c.closeLocked()
 		if c.wasCancelled() {
 			return ErrCancelled
 		}
 		return fmt.Errorf("transfer interrupted: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return err
 	}
 	progress.OnProgress(size, size)
 	return nil

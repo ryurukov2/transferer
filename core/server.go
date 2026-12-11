@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log"
 	"net"
 	"os"
@@ -211,6 +210,10 @@ func (s *Server) handleConn(conn net.Conn) {
 			if size, ok := s.sendFile(conn, arg); ok {
 				s.report(Activity{Kind: "download", Client: client, Path: arg, Size: size})
 			}
+		case "RESUME":
+			if size, ok := s.sendResume(conn, arg); ok {
+				s.report(Activity{Kind: "download", Client: client, Path: resumePath(arg), Size: size})
+			}
 		case "UPLOAD":
 			if !s.receiveFile(conn, reader, idle, arg, client) {
 				return
@@ -242,6 +245,12 @@ func (s *Server) sendFileList(conn net.Conn, rel string) {
 
 // sendFile streams the file at rel and reports whether the whole file was sent.
 func (s *Server) sendFile(conn net.Conn, rel string) (int64, bool) {
+	return s.sendFileFrom(conn, rel, 0, -1)
+}
+
+// sendFileFrom sends SIZE:<size> and the file's bytes from offset. With want >= 0 the file
+// must still be want bytes long, otherwise it answers ERROR:file changed.
+func (s *Server) sendFileFrom(conn net.Conn, rel string, offset, want int64) (int64, bool) {
 	path, err := ResolveInside(s.dirs.SharedDir(), rel)
 	if err != nil || rel == "" {
 		sendError(conn, "invalid file path")
@@ -263,9 +272,13 @@ func (s *Server) sendFile(conn net.Conn, rel string) (int64, bool) {
 		sendError(conn, "folders can't be downloaded yet")
 		return 0, false
 	}
+	if want >= 0 && info.Size() != want {
+		sendError(conn, "file changed")
+		return 0, false
+	}
 
 	fmt.Fprintf(conn, "SIZE:%d\n", info.Size())
-	if _, err := io.Copy(conn, file); err != nil {
+	if err := copyFrom(conn, file, offset); err != nil {
 		log.Printf("sending %s failed: %v", rel, err)
 		return 0, false
 	}

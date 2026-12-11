@@ -160,8 +160,8 @@ func TestServerClosesMidFile(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "interrupted") {
 		t.Fatalf("err = %v, want an interrupted transfer", err)
 	}
-	if entries, _ := os.ReadDir(save); len(entries) != 0 {
-		t.Errorf("partial file left behind: %v", entries)
+	if got := visibleFiles(t, save); len(got) != 0 {
+		t.Errorf("partial file under a visible name: %v", got)
 	}
 	if _, err := c.RemoteDir(); err != ErrNotConnected {
 		t.Errorf("after a broken transfer err = %v, want ErrNotConnected", err)

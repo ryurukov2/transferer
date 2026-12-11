@@ -107,8 +107,8 @@ func TestCancelTransfer(t *testing.T) {
 	if !errors.Is(err, ErrCancelled) {
 		t.Fatalf("err = %v, want ErrCancelled", err)
 	}
-	if entries, _ := os.ReadDir(save); len(entries) != 0 {
-		t.Errorf("partial file left behind: %v", entries)
+	if got := visibleFiles(t, save); len(got) != 0 {
+		t.Errorf("partial file under a visible name: %v", got)
 	}
 }
 
