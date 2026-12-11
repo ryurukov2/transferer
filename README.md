@@ -55,7 +55,7 @@ Build a debug APK (needs Go, Node, the Android SDK + NDK, JDK 21 and
 ```
 
 What works: sharing (with uploads and pairing), discovering computers, browsing, downloading
-files and folders, and uploading files picked on the phone.
+files and folders, uploading files picked on the phone, and **Share → Transferer** from other apps: the shared files are copied into the app's cache, Transferer opens **Receive files**, and **Send here** uploads them into the folder open on the chosen computer (or **Discard** them).
 
 Limits for now:
 - The app must stay open while sharing or transferring (no background service yet).

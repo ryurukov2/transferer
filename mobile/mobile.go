@@ -32,6 +32,7 @@ type App struct {
 	history  *core.History
 	listener Listener
 	stageDir string // where picked files are assembled before uploading
+	shareDir string // where the Android plugin copies files shared to the app
 	appDir   string // the default folder, usable without storage permission
 }
 
@@ -47,9 +48,11 @@ func New(configPath, defaultDir, cacheDir string, l Listener) *App {
 		history:  core.LoadHistoryAt(filepath.Join(filepath.Dir(configPath), "history.json")),
 		listener: l,
 		stageDir: filepath.Join(cacheDir, "upload"),
+		shareDir: filepath.Join(cacheDir, "shared"),
 		appDir:   defaultDir,
 	}
 	os.RemoveAll(a.stageDir) // leftovers from uploads abandoned in an earlier run
+	os.RemoveAll(a.shareDir) // files shared in an earlier run (the plugin copies new ones after New)
 	a.server.SetAllowUploads(cfg.AllowUploads())
 	a.server.SetRequirePairing(cfg.RequirePairing())
 	a.server.SetActivityHandler(core.HistoryRecorder{History: a.history, Next: activityForwarder{a}})
@@ -96,7 +99,8 @@ type args struct {
 	First     bool     `json:"first"`
 	Base      int64    `json:"base"`  // UploadStaged: bytes of earlier files in the same batch
 	Total     int64    `json:"total"` // UploadStaged: size of the whole batch (0: just this file)
-	Label     string   `json:"label"` // UploadStaged: progress label for the batch
+	Label     string   `json:"label"` // UploadStaged / UploadShared: progress label for the batch
+	File      string   `json:"file"`  // UploadShared: a file the plugin copied into cacheDir/shared
 	TimeoutMs int64    `json:"timeoutMs"`
 	Networks  []string `json:"networks"`
 }
@@ -216,6 +220,10 @@ func (a *App) dispatch(method string, p args) (any, error) {
 		return a.history.Entries(), nil
 	case "ClearHistory":
 		return nil, a.history.Clear()
+	case "UploadShared":
+		return a.uploadShared(p)
+	case "DiscardShared":
+		return nil, os.RemoveAll(a.shareDir)
 	case "DiscardStaged":
 		return nil, a.discardStaged(p.ID)
 	}
@@ -309,6 +317,23 @@ func (a *App) uploadStaged(p args) (string, error) {
 		size = info.Size()
 	}
 	a.history.Record("upload", "file", path.Join(p.Path, p.Name), a.client.Addr(), "", size, err)
+	return saved, err
+}
+
+// uploadShared sends a file shared to the app from another app (copied below shareDir by
+// the plugin) into the remote folder p.Path. The copy is kept until DiscardShared.
+func (a *App) uploadShared(p args) (string, error) {
+	rel, err := filepath.Rel(a.shareDir, filepath.Clean(p.File))
+	if err != nil || rel == "." || !filepath.IsLocal(rel) || !filepath.IsAbs(p.File) {
+		return "", fmt.Errorf("invalid shared file %q", p.File)
+	}
+	info, err := os.Stat(p.File)
+	if err != nil || !info.Mode().IsRegular() {
+		return "", errors.New("the shared file is gone; share it again")
+	}
+	name := filepath.Base(p.File)
+	saved, err := a.client.Upload(p.File, p.Path, a.batchProgress(name, p))
+	a.history.Record("upload", "file", path.Join(p.Path, name), a.client.Addr(), "", info.Size(), err)
 	return saved, err
 }
 

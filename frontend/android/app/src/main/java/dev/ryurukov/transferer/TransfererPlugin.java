@@ -3,6 +3,7 @@ package dev.ryurukov.transferer;
 import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.LinkAddress;
 import android.net.LinkProperties;
@@ -11,6 +12,7 @@ import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -21,7 +23,12 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.Inet4Address;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.json.JSONArray;
@@ -48,6 +55,89 @@ public class TransfererPlugin extends Plugin implements dev.ryurukov.mobile.List
             new File(files, "Transferer").getPath(),
             ctx.getCacheDir().getPath(),
             this);
+        stageShared(getActivity().getIntent());
+    }
+
+    @Override
+    protected void handleOnNewIntent(Intent intent) {
+        super.handleOnNewIntent(intent);
+        stageShared(intent);
+    }
+
+    // ---- Share to Transferer ----
+    // Files shared from other apps are copied to cacheDir/shared/<n>/<name> (Go uploads them
+    // with UploadShared and deletes them with DiscardShared), then JS is told "shared-files".
+    private final JSONArray shared = new JSONArray(); // staged files not yet taken by JS
+    private int shareSeq = 0;
+
+    private void stageShared(Intent intent) {
+        if (intent == null) return;
+        List<Uri> uris = new ArrayList<>();
+        try {
+            if (Intent.ACTION_SEND.equals(intent.getAction())) {
+                Uri u = intent.getParcelableExtra(Intent.EXTRA_STREAM);
+                if (u != null) uris.add(u);
+            } else if (Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction())) {
+                ArrayList<Uri> list = intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                if (list != null) uris.addAll(list);
+            }
+        } catch (Exception ignored) {}
+        if (uris.isEmpty()) return;
+        intent.setAction(null); // don't stage the same share again (e.g. after a config change)
+        File dir = new File(getContext().getCacheDir(), "shared/" + System.currentTimeMillis() + "-" + (++shareSeq));
+        pool.execute(() -> {
+            dir.mkdirs();
+            JSONArray staged = new JSONArray();
+            for (Uri uri : uris) {
+                try {
+                    File out = uniqueFile(dir, displayName(uri));
+                    try (InputStream in = getContext().getContentResolver().openInputStream(uri);
+                         OutputStream os = new FileOutputStream(out)) {
+                        byte[] buf = new byte[64 * 1024];
+                        for (int n; (n = in.read(buf)) > 0; ) os.write(buf, 0, n);
+                    }
+                    JSObject f = new JSObject();
+                    f.put("path", out.getPath());
+                    f.put("name", out.getName());
+                    f.put("size", out.length());
+                    staged.put(f);
+                } catch (Exception ignored) {}
+            }
+            JSObject ev = new JSObject();
+            synchronized (shared) {
+                for (int i = 0; i < staged.length(); i++) shared.put(staged.opt(i));
+                ev.put("count", shared.length());
+            }
+            notifyListeners("shared-files", ev, true);
+        });
+    }
+
+    private String displayName(Uri uri) {
+        String name = null;
+        try (Cursor c = getContext().getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) name = c.getString(0);
+        } catch (Exception ignored) {}
+        if (name == null) name = uri.getLastPathSegment();
+        if (name != null) name = name.replaceAll("[/\\\\\\x00]", "_").replaceFirst("^\\.+", "");
+        return name == null || name.isEmpty() ? "shared-file" : name;
+    }
+
+    private static File uniqueFile(File dir, String name) {
+        File f = new File(dir, name);
+        for (int i = 1; f.exists(); i++) f = new File(dir, i + "-" + name);
+        return f;
+    }
+
+    // takeSharedFiles() resolves {files: [{path, name, size}]} and forgets them.
+    @PluginMethod
+    public void takeSharedFiles(PluginCall call) {
+        JSONArray files = new JSONArray();
+        synchronized (shared) {
+            while (shared.length() > 0) files.put(shared.remove(0));
+        }
+        JSObject ret = new JSObject();
+        ret.put("files", files);
+        call.resolve(ret);
     }
 
     @Override

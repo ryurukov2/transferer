@@ -202,3 +202,29 @@ func TestHistoryCalls(t *testing.T) {
 		t.Errorf("after clear = %s", got)
 	}
 }
+
+func TestUploadSharedValidation(t *testing.T) {
+	a, _ := newTestApp(t)
+	outside := filepath.Join(t.TempDir(), "x.txt")
+	os.WriteFile(outside, []byte("x"), 0o644)
+	for _, f := range []string{outside, a.shareDir, filepath.Join(a.shareDir, "..", "upload", "x"), "rel/x.txt"} {
+		if _, err := a.Call("UploadShared", `{"file":`+strconvQuote(f)+`}`); err == nil || !strings.Contains(err.Error(), "invalid shared file") {
+			t.Errorf("%s: err = %v", f, err)
+		}
+	}
+	inside := filepath.Join(a.shareDir, "1", "x.txt")
+	if _, err := a.Call("UploadShared", `{"file":`+strconvQuote(inside)+`}`); err == nil || !strings.Contains(err.Error(), "gone") {
+		t.Errorf("missing shared file: %v", err)
+	}
+	os.MkdirAll(filepath.Dir(inside), 0o755)
+	os.WriteFile(inside, []byte("x"), 0o644)
+	call(t, a, "DiscardShared", nil)
+	if _, err := os.Stat(a.shareDir); !os.IsNotExist(err) {
+		t.Errorf("shared dir not removed: %v", err)
+	}
+}
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}

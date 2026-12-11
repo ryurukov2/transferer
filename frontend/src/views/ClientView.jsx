@@ -16,6 +16,7 @@ import {
   OnFileDrop,
   UploadFiles,
   UploadPaths,
+  UploadSharedFiles,
   canDropFiles,
   canChooseFolders,
   SetSaveDir,
@@ -158,7 +159,7 @@ function PairingPrompt({ addr, onPair, onCancel }) {
   );
 }
 
-function ClientView({ onBack }) {
+function ClientView({ onBack, shared = [], onSharedDone }) {
   const notify = useToast();
   const [servers, setServers] = useState([]);
   const [scanning, setScanning] = useState(false);
@@ -296,6 +297,14 @@ function ClientView({ onBack }) {
 
   const upload = () => runUpload(UploadFiles, "files");
 
+  // Android: files shared to Transferer from another app. Kept until they're all sent or discarded.
+  const uploadShared = () =>
+    runUpload(async (folder) => {
+      const saved = await UploadSharedFiles(folder, shared);
+      onSharedDone?.();
+      return saved;
+    }, shared.length === 1 ? shared[0].name : `${shared.length} files`);
+
   // Desktop: files dropped onto the window go into the open folder.
   const [dragging, setDragging] = useState(false);
   const dropRef = useRef(null);
@@ -394,6 +403,20 @@ function ClientView({ onBack }) {
                 </Button>
               )}
             </FolderField>
+            {shared.length > 0 && !progress && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-sm text-slate-200">
+                <span className="min-w-0 flex-1 truncate">
+                  {shared.length === 1 ? shared[0].name : `${shared.length} shared files`} ({formatBytes(shared.reduce((n, f) => n + f.size, 0))})
+                  {!connected && <span className="text-slate-400"> · pick a computer to send to</span>}
+                </span>
+                <Button variant="primary" onClick={uploadShared} disabled={!connected} className="px-3 py-1.5">
+                  <UploadIcon className="h-4 w-4" /> Send here
+                </Button>
+                <Button variant="ghost" onClick={onSharedDone} className="px-3 py-1.5">
+                  Discard
+                </Button>
+              </div>
+            )}
             {progress ? (
               <TransferProgress {...progress} onCancel={CancelDownload} />
             ) : (
