@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -24,7 +25,12 @@ type HistoryEntry struct {
 	Result    string `json:"result"`    // "done", "cancelled" or "failed"
 	Error     string `json:"error,omitempty"`
 	Local     string `json:"local,omitempty"` // where a download was saved
+	Files     int    `json:"files,omitempty"` // "sent" entries: files merged into this one (0 or 1: just Name)
 }
+
+// sentMergeWindow: files a peer fetches within this time of the previous one (e.g. while it
+// downloads a whole folder) are merged into one "sent" entry.
+const sentMergeWindow = 10 * time.Second
 
 // History is a small JSON-persisted list of recent transfers. Safe for concurrent use.
 type History struct {
@@ -91,6 +97,34 @@ func (h *History) Record(direction, kind, name, peer, local string, size int64, 
 	}
 }
 
+// addSent records a file served to peer, merging it into the newest entry when that is a
+// "sent" entry from the same peer less than sentMergeWindow old (a folder download).
+func (h *History) addSent(name, peer string, size int64) {
+	h.mu.Lock()
+	now := h.now()
+	if len(h.entries) > 0 {
+		top := &h.entries[0]
+		if top.Direction == "sent" && top.Peer == peer && now.Sub(time.UnixMilli(top.Time)) < sentMergeWindow {
+			if top.Files < 1 {
+				top.Files = 1
+			}
+			top.Files++
+			top.Kind = "files"
+			top.Name = fmt.Sprintf("%d files", top.Files)
+			top.Size += size
+			top.Time = now.UnixMilli()
+			err := h.saveLocked()
+			h.mu.Unlock()
+			if err != nil {
+				log.Printf("saving history failed: %v", err)
+			}
+			return
+		}
+	}
+	h.mu.Unlock()
+	h.Record("sent", "file", name, peer, "", size, nil)
+}
+
 // Entries returns a copy of the history, newest first (never nil).
 func (h *History) Entries() []HistoryEntry {
 	h.mu.Lock()
@@ -145,7 +179,7 @@ type HistoryRecorder struct {
 func (r HistoryRecorder) OnActivity(a *Activity) {
 	switch a.Kind {
 	case "download":
-		r.History.Record("sent", "file", a.Path, a.Client, "", a.Size, nil)
+		r.History.addSent(a.Path, a.Client, a.Size)
 	case "upload":
 		r.History.Record("received", "file", a.Path, a.Client, "", a.Size, nil)
 	}

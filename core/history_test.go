@@ -70,3 +70,20 @@ func TestHistoryRecorder(t *testing.T) {
 		t.Errorf("forwarded %d activities", len(next.acts))
 	}
 }
+
+func TestHistoryMergesSentBurst(t *testing.T) {
+	h := LoadHistoryAt("")
+	now := time.UnixMilli(1_000_000)
+	h.now = func() time.Time { return now }
+	r := HistoryRecorder{History: h}
+	r.OnActivity(&Activity{Kind: "download", Client: "a", Path: "f/1", Size: 1})
+	now = now.Add(time.Second)
+	r.OnActivity(&Activity{Kind: "download", Client: "a", Path: "f/2", Size: 2})
+	r.OnActivity(&Activity{Kind: "download", Client: "b", Path: "x", Size: 5}) // other peer
+	now = now.Add(time.Minute)
+	r.OnActivity(&Activity{Kind: "download", Client: "b", Path: "y", Size: 7}) // much later
+	e := h.Entries()
+	if len(e) != 3 || e[2].Name != "2 files" || e[2].Size != 3 || e[2].Kind != "files" || e[1].Name != "x" || e[0].Name != "y" {
+		t.Errorf("entries = %+v", e)
+	}
+}

@@ -11,7 +11,7 @@ Built with **Go** and **[Wails](https://wails.io)** (a Go backend with a React +
 - **Uploads (opt-in)**: the sharing computer can tick **Allow uploads** (off by default, remembered) so others can send files into the shared folder.
 - **Pairing code (opt-in)**: the sharing computer can tick **Require pairing code** (off by default, remembered); it then shows a 6-digit code, new each time sharing starts, that other computers must enter before they can browse.
 - **Progress and cancel** for downloads and uploads; a cancelled or broken file download continues where it stopped next time; files never overwrite each other (`report.pdf` becomes `report (1).pdf`).
-- **Transfer history**: the last 50 transfers (downloads, uploads, and files others fetched from or sent to you while sharing) with time, peer, size and result (done, cancelled, failed); on desktop **Open folder** jumps to a download. Kept in `history.json` next to the settings (`~/.config/transferer/` on Linux, the app's private storage on Android); **Clear history** empties it.
+- **Transfer history**: the last 50 transfers (downloads, uploads, and files others fetched from or sent to you while sharing; files one computer fetches within 10 s of each other, such as a folder download, are merged into one entry) with time, peer, size and result (done, cancelled, failed); on desktop **Open folder** jumps to a download. Kept in `history.json` next to the settings (`~/.config/transferer/` on Linux, the app's private storage on Android); **Clear history** empties it.
 - **Your folders**: choose which folder to share and where received files go; both are remembered between launches.
 - **Safe paths**: every requested path is resolved inside the shared folder, so a client can't read anything outside it.
 
