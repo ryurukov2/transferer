@@ -16,21 +16,26 @@ function Screens() {
 
   useEffect(() => {
     if (!canReceiveShares()) return undefined;
-    const take = () =>
-      TakeSharedFiles()
+    const take = (ev) => {
+      if (ev?.failed) notify(`${ev.failed} shared ${ev.failed === 1 ? "file" : "files"} couldn't be read`, { type: "error" });
+      return TakeSharedFiles()
         .then((files) => {
           if (!files.length) return;
           setShared((prev) => [...prev, ...files]);
           setMode((m) => m ?? "client"); // open "Receive files" to pick a computer
         })
         .catch(() => {});
+    };
     take();
     return EventsOn("shared-files", take);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const discardShared = () => {
-    setShared([]);
-    DiscardSharedFiles().catch(() => {});
+  // Forgets and deletes only the given shared files; ones that arrived meanwhile stay.
+  const discardShared = (files) => {
+    const paths = new Set(files.map((f) => f.path));
+    setShared((prev) => prev.filter((f) => !paths.has(f.path)));
+    DiscardSharedFiles(files).catch(() => {});
   };
 
   const share = async () => {
@@ -52,7 +57,7 @@ function Screens() {
 
   if (mode === "server") return <ServerView onBack={goHome} />;
   if (mode === "client")
-    return <ClientView onBack={goHome} shared={shared} onSharedDone={discardShared} />;
+    return <ClientView onBack={goHome} shared={shared} onSharedDone={discardShared} />; // onSharedDone(files)
   if (mode === "history") return <HistoryView onBack={() => setMode(null)} />;
   return (
     <Home onShare={share} onReceive={() => setMode("client")} onHistory={() => setMode("history")} starting={starting}>
@@ -62,7 +67,7 @@ function Screens() {
           <Button variant="primary" onClick={() => setMode("client")} className="px-3 py-1.5">
             Send to a computer
           </Button>
-          <Button variant="ghost" onClick={discardShared} className="px-3 py-1.5">
+          <Button variant="ghost" onClick={() => discardShared(shared)} className="px-3 py-1.5">
             Discard
           </Button>
         </div>

@@ -297,13 +297,15 @@ function ClientView({ onBack, shared = [], onSharedDone }) {
 
   const upload = () => runUpload(UploadFiles, "files");
 
-  // Android: files shared to Transferer from another app. Kept until they're all sent or discarded.
-  const uploadShared = () =>
-    runUpload(async (folder) => {
-      const saved = await UploadSharedFiles(folder, shared);
-      onSharedDone?.();
-      return saved;
-    }, shared.length === 1 ? shared[0].name : `${shared.length} files`);
+  // Android: files shared to Transferer from another app. Each one is dropped from the list as
+  // soon as it's sent, so retrying after a failure only sends the rest.
+  const uploadShared = () => {
+    const batch = shared;
+    return runUpload(
+      (folder) => UploadSharedFiles(folder, batch, (f) => onSharedDone?.([f])),
+      batch.length === 1 ? batch[0].name : `${batch.length} files`,
+    );
+  };
 
   // Desktop: files dropped onto the window go into the open folder.
   const [dragging, setDragging] = useState(false);
@@ -412,7 +414,7 @@ function ClientView({ onBack, shared = [], onSharedDone }) {
                 <Button variant="primary" onClick={uploadShared} disabled={!connected} className="px-3 py-1.5">
                   <UploadIcon className="h-4 w-4" /> Send here
                 </Button>
-                <Button variant="ghost" onClick={onSharedDone} className="px-3 py-1.5">
+                <Button variant="ghost" onClick={() => onSharedDone?.(shared)} className="px-3 py-1.5">
                   Discard
                 </Button>
               </div>

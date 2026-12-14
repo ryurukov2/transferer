@@ -102,6 +102,7 @@ type args struct {
 	Total     int64    `json:"total"` // UploadStaged: size of the whole batch (0: just this file)
 	Label     string   `json:"label"` // UploadStaged / UploadShared: progress label for the batch
 	File      string   `json:"file"`  // UploadShared: a file the plugin copied into cacheDir/shared
+	Files     []string `json:"files"` // DiscardShared: shared files to delete
 	TimeoutMs int64    `json:"timeoutMs"`
 	Networks  []string `json:"networks"`
 }
@@ -224,7 +225,7 @@ func (a *App) dispatch(method string, p args) (any, error) {
 	case "UploadShared":
 		return a.uploadShared(p)
 	case "DiscardShared":
-		return nil, os.RemoveAll(a.shareDir)
+		return nil, a.discardShared(p.Files)
 	case "DiscardStaged":
 		return nil, a.discardStaged(p.ID)
 	}
@@ -324,8 +325,7 @@ func (a *App) uploadStaged(p args) (string, error) {
 // uploadShared sends a file shared to the app from another app (copied below shareDir by
 // the plugin) into the remote folder p.Path. The copy is kept until DiscardShared.
 func (a *App) uploadShared(p args) (string, error) {
-	rel, err := filepath.Rel(a.shareDir, filepath.Clean(p.File))
-	if err != nil || rel == "." || !filepath.IsLocal(rel) || !filepath.IsAbs(p.File) {
+	if !a.inShareDir(p.File) {
 		return "", fmt.Errorf("invalid shared file %q", p.File)
 	}
 	info, err := os.Stat(p.File)
@@ -336,6 +336,28 @@ func (a *App) uploadShared(p args) (string, error) {
 	saved, err := a.client.Upload(p.File, p.Path, a.batchProgress(name, p))
 	a.history.Record("upload", "file", path.Join(p.Path, name), a.client.Addr(), "", info.Size(), err)
 	return saved, err
+}
+
+func (a *App) inShareDir(file string) bool {
+	rel, err := filepath.Rel(a.shareDir, filepath.Clean(file))
+	return err == nil && rel != "." && filepath.IsLocal(rel) && filepath.IsAbs(file)
+}
+
+// discardShared deletes the given shared files and their folders once empty. Files still being
+// copied for another share live in other folders and are left alone.
+func (a *App) discardShared(files []string) error {
+	for _, f := range files {
+		if !a.inShareDir(f) {
+			return fmt.Errorf("invalid shared file %q", f)
+		}
+	}
+	for _, f := range files {
+		os.Remove(f)
+		if dir := filepath.Dir(f); filepath.Clean(dir) != filepath.Clean(a.shareDir) {
+			os.Remove(dir) // only succeeds when empty
+		}
+	}
+	return nil
 }
 
 // batchProgress reports "upload-progress" for one file, or for its batch when p.Total > 0.

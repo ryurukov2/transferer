@@ -88,9 +88,11 @@ public class TransfererPlugin extends Plugin implements dev.ryurukov.mobile.List
         pool.execute(() -> {
             dir.mkdirs();
             JSONArray staged = new JSONArray();
+            int failed = 0;
             for (Uri uri : uris) {
+                File out = null;
                 try {
-                    File out = uniqueFile(dir, displayName(uri));
+                    out = uniqueFile(dir, displayName(uri));
                     try (InputStream in = getContext().getContentResolver().openInputStream(uri);
                          OutputStream os = new FileOutputStream(out)) {
                         byte[] buf = new byte[64 * 1024];
@@ -101,13 +103,18 @@ public class TransfererPlugin extends Plugin implements dev.ryurukov.mobile.List
                     f.put("name", out.getName());
                     f.put("size", out.length());
                     staged.put(f);
-                } catch (Exception ignored) {}
+                } catch (Exception e) {
+                    failed++;
+                    if (out != null) out.delete(); // no half-copied file left behind
+                }
             }
+            if (staged.length() == 0) dir.delete();
             JSObject ev = new JSObject();
             synchronized (shared) {
                 for (int i = 0; i < staged.length(); i++) shared.put(staged.opt(i));
                 ev.put("count", shared.length());
             }
+            ev.put("failed", failed);
             notifyListeners("shared-files", ev, true);
         });
     }
@@ -119,7 +126,23 @@ public class TransfererPlugin extends Plugin implements dev.ryurukov.mobile.List
         } catch (Exception ignored) {}
         if (name == null) name = uri.getLastPathSegment();
         if (name != null) name = name.replaceAll("[/\\\\\\x00]", "_").replaceFirst("^\\.+", "");
-        return name == null || name.isEmpty() ? "shared-file" : name;
+        if (name == null || name.isEmpty()) return "shared-file";
+        return truncateName(name, 200); // room for the "<n>-" prefix of uniqueFile within 255 bytes
+    }
+
+    // Shortens name to at most max UTF-8 bytes, keeping a short extension.
+    private static String truncateName(String name, int max) {
+        java.nio.charset.Charset utf8 = java.nio.charset.StandardCharsets.UTF_8;
+        if (name.getBytes(utf8).length <= max) return name;
+        int dot = name.lastIndexOf('.');
+        String ext = dot > 0 && name.length() - dot <= 16 ? name.substring(dot) : "";
+        String base = name.substring(0, name.length() - ext.length());
+        while (!base.isEmpty() && (base + ext).getBytes(utf8).length > max) {
+            int cut = base.length() - 1;
+            if (cut > 0 && Character.isLowSurrogate(base.charAt(cut))) cut--;
+            base = base.substring(0, cut);
+        }
+        return base + ext;
     }
 
     private static File uniqueFile(File dir, String name) {

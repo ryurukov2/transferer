@@ -218,9 +218,18 @@ func TestUploadSharedValidation(t *testing.T) {
 	}
 	os.MkdirAll(filepath.Dir(inside), 0o755)
 	os.WriteFile(inside, []byte("x"), 0o644)
-	call(t, a, "DiscardShared", nil)
-	if _, err := os.Stat(a.shareDir); !os.IsNotExist(err) {
-		t.Errorf("shared dir not removed: %v", err)
+	other := filepath.Join(a.shareDir, "2", "y.txt") // another share, still being copied
+	os.MkdirAll(filepath.Dir(other), 0o755)
+	os.WriteFile(other, []byte("y"), 0o644)
+	call(t, a, "DiscardShared", map[string]any{"files": []string{inside}})
+	if _, err := os.Stat(filepath.Dir(inside)); !os.IsNotExist(err) {
+		t.Errorf("discarded share's folder kept: %v", err)
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Errorf("other share deleted: %v", err)
+	}
+	if _, err := a.Call("DiscardShared", `{"files":[`+strconvQuote(outside)+`]}`); err == nil {
+		t.Error("discarding outside the share folder accepted")
 	}
 }
 

@@ -167,25 +167,28 @@ export const SelectSaveDir = call("SelectSaveDir", [], desktopOnly("Choosing a f
 
 // Android only: files shared to Transferer from other apps ("Share" menu), staged by the plugin.
 // TakeSharedFiles resolves [{path, name, size}] and forgets them; a "shared-files" event
-// announces new ones. UploadSharedFiles sends them into folder one after another (overall
-// progress as "upload-progress") and resolves the saved remote paths; DiscardSharedFiles
-// deletes the staged copies.
+// announces new ones ({count, failed}). UploadSharedFiles sends them into folder one after
+// another (overall progress as "upload-progress"), calls onSent(file) after each one and
+// resolves the saved remote paths; DiscardSharedFiles(files) deletes those staged copies.
 export const canReceiveShares = () => isNative();
 export const TakeSharedFiles = androidOnly("TakeSharedFiles", [], () =>
   Plugin.takeSharedFiles().then((r) => r.files ?? []),
 );
-export const UploadSharedFiles = androidOnly("UploadShared", [], async (folder, files) => {
+export const UploadSharedFiles = androidOnly("UploadShared", [], async (folder, files, onSent) => {
   const label = batchLabel(files);
   const total = files.reduce((n, f) => n + f.size, 0);
   const saved = [];
   let base = 0;
   for (const f of files) {
     saved.push(await nativeCall("UploadShared", { file: f.path, path: folder, base, total, label }));
+    onSent?.(f);
     base += f.size;
   }
   return saved;
 });
-export const DiscardSharedFiles = androidOnly("DiscardShared");
+export const DiscardSharedFiles = androidOnly("DiscardShared", [], (files) =>
+  nativeCall("DiscardShared", { files: files.map((f) => f.path) }),
+);
 
 // History: the last 50 transfers, newest first ({time, direction, kind, name, peer, size, result, error, local}).
 export const GetHistory = call("GetHistory");
